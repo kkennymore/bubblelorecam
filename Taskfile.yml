@@ -1,0 +1,87 @@
+# LAN Camera Bridge build tasks.
+#
+# Commands are POSIX-compatible (sh). On Windows this runs via the sh bundled
+# with Git for Windows; on Linux/macOS via the system sh. A pure-PowerShell
+# fallback for Windows is provided in scripts/build-windows.ps1.
+
+version: '3'
+
+vars:
+  APP: lan-camera-bridge
+  LDFLAGS: -s -w
+
+tasks:
+  default:
+    desc: vet + test, then build the Windows release executable
+    deps:
+      - vet
+      - test
+      - build:windows
+
+  clean:
+    desc: Remove the dist output directory
+    cmds:
+      - rm -rf dist
+
+  mkdir-dist:
+    internal: true
+    cmds:
+      - mkdir -p dist
+
+  vet:
+    desc: Run go vet on all packages
+    cmds:
+      - go vet ./...
+
+  test:
+    desc: Run all tests
+    cmds:
+      - go test ./...
+
+  build:windows:
+    desc: Build the Windows amd64 GUI executable (no console window)
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: windows
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}} -H=windowsgui" -o dist/lan-camera-bridge.exe ./cmd/lan-camera-bridge
+
+  build:windows:debug:
+    desc: Build the Windows amd64 debug executable (console logging, Ctrl+C)
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: windows
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/lan-camera-bridge-debug.exe ./cmd/lan-camera-bridge
+
+  build:linux:
+    desc: Build the Linux amd64 executable
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/lan-camera-bridge-linux-amd64 ./cmd/lan-camera-bridge
+
+  build:linux:arm64:
+    desc: Build the Linux arm64 executable
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: arm64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/lan-camera-bridge-linux-arm64 ./cmd/lan-camera-bridge
+
+  build:all:
+    desc: Build every supported target
+    deps:
+      - build:windows
+      - build:windows:debug
+      - build:linux
+      - build:linux:arm64

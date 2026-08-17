@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BubbleloreCam</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="container">
+	<h1>BUBBLELORECAM</h1>
+	<div class="subtitle">Android camera &rarr; Wi-Fi &rarr; OBS &middot; multi-camera bridge</div>
+
+	<div class="panel">
+		<h2><span id="dot" class="status-dot"></span> <span id="statusText" class="status-text">Waiting for phones…</span></h2>
+		<div class="hint">Each phone gets its own camera number. Open the matching OBS URL per camera source.</div>
+	</div>
+
+	<div id="cameraList"></div>
+
+	<div class="panel">
+		<h2>Recently Connected</h2>
+		<div class="hint">Returning phones reconnect to the same camera number automatically.</div>
+		<div id="deviceList"></div>
+	</div>
+
+	<div class="panel">
+		<h2>Network</h2>
+		<div class="row">
+			<select id="ifaceSelect" title="Network interface"></select>
+		</div>
+		<div class="grid2">
+			<div class="item"><div class="k">IP Address</div><div class="v" id="ip"></div></div>
+			<div class="item"><div class="k">Port</div><div class="v" id="port"></div></div>
+		</div>
+	</div>
+
+	<div class="panel">
+		<h2>Phone</h2>
+		<div class="urlbox" id="phoneURL"></div>
+		<div class="row">
+			<button id="copyPhone">Copy Phone URL</button>
+			<button id="openPhone" class="ghost">Open Phone Page</button>
+			<button id="qrBtn" class="ghost">Show QR Code</button>
+		</div>
+	</div>
+
+	<div class="row" style="margin-top:20px;">
+		<button id="helpBtn" class="ghost">Help</button>
+		<button id="settingsBtn" class="ghost">Settings</button>
+		<button id="stopBtn" class="danger">Stop Server</button>
+	</div>
+</div>
+
+<div class="modal-backdrop" id="qrModal">
+	<div class="modal" style="text-align:center;">
+		<h2 id="qrHeading">SCAN WITH YOUR ANDROID PHONE</h2>
+		<p class="muted" id="qrHint">Connect your phone to the same Wi-Fi network, then scan this code with your camera app:</p>
+		<img id="qrImg" alt="QR code" style="width:280px;height:280px;margin:14px auto;display:block;border-radius:10px;">
+		<p class="muted">Or manually open in Chrome:</p>
+		<div class="urlbox" id="qrURL"></div>
+		<div class="row" style="justify-content:center;">
+			<button id="qrCopy">Copy URL</button>
+			<button class="ghost" onclick="closeModal('qrModal')">Close</button>
+		</div>
+	</div>
+</div>
+
+<div class="modal-backdrop" id="settingsModal">
+	<div class="modal">
+		<h2>Settings</h2>
+		<div class="field">
+			<label>Preferred port (restart required)</label>
+			<input type="number" id="setPort" min="1" max="65535">
+		</div>
+		<div class="field">
+			<label>Network interface (restart required)</label>
+			<select id="setIface"></select>
+		</div>
+		<div class="field">
+			<label>Default resolution</label>
+			<select id="setRes">
+				<option>640x480</option>
+				<option selected>1280x720</option>
+				<option>1920x1080</option>
+			</select>
+		</div>
+		<div class="field">
+			<label>Default frame rate</label>
+			<select id="setFps">
+				<option>24</option>
+				<option selected>30</option>
+				<option>60</option>
+			</select>
+		</div>
+		<div class="field">
+			<label>Public domain (Let's Encrypt, auto-renew)</label>
+			<input type="text" id="setDomain" placeholder="e.g. cam.example.com — leave empty for self-signed">
+			<div class="hint">Requires DNS pointing at this machine and inbound TCP 80. Removes SSL warnings on the phone.</div>
+		</div>
+		<div class="field">
+			<label>Static camera links</label>
+			<input type="checkbox" id="setStatic">
+			<div class="hint">On: each device keeps its unique OBS link forever (reconnects reuse it, until you Forget the device). Off: a new link is generated on every reconnect.</div>
+		</div>
+		<div class="row">
+			<button id="saveSettings">Save</button>
+			<button class="ghost" onclick="closeModal('settingsModal')">Cancel</button>
+		</div>
+	</div>
+</div>
+
+<div class="modal-backdrop" id="helpModal">
+	<div class="modal help-content" id="helpContent"></div>
+</div>
+
+<script src="/static/js/desktop.js"></script>
+</body>
+</html>

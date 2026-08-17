@@ -1,0 +1,1 @@
+{"running":true,"interface":"Ethernet","ip":"192.168.2.2","port":8765,"local_port":8766,"phone_url":"https://192.168.2.2:8765/?token=A9E5-B8B7","obs_url":"http://127.0.0.1:8766/obs?token=B684-23D1\u0026camera=1","token":"A9E5-B8B7","cameras":[]}

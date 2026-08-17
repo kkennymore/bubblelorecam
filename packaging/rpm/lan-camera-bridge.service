@@ -1,0 +1,21 @@
+[Unit]
+Description=BubbleloreCam - LAN WebRTC camera bridge for OBS
+Documentation=https://github.com/lan-camera-bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lan-camera-bridge
+Group=lan-camera-bridge
+Environment=XDG_CONFIG_HOME=/var/lib/lan-camera-bridge
+Environment=HOME=/var/lib/lan-camera-bridge
+ExecStart=/usr/bin/lan-camera-bridge
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

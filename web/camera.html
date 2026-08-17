@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#05070c">
+<title>BubbleloreCam</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<style>
+	html, body { height: 100%; overflow: hidden; background: #05070c; }
+	body { margin: 0; }
+
+	.cam-app {
+		position: fixed;
+		inset: 0;
+		background: #05070c;
+		transition: transform .35s ease;
+	}
+	body.landscape:not(.os-rotated) .cam-app {
+		width: 100vh;
+		height: 100vw;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%) rotate(90deg);
+	}
+
+	.cam-app video {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		background: #000;
+	}
+
+	.cam-overlay {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		pointer-events: none;
+	}
+
+	.cam-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: max(14px, env(safe-area-inset-top)) 16px 0;
+	}
+
+	.cam-brand {
+		font-size: 13px;
+		font-weight: 800;
+		letter-spacing: .2em;
+		color: #fff;
+		text-shadow: 0 1px 6px rgba(0,0,0,.7);
+	}
+
+	.cam-status {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12px;
+		color: #fff;
+		background: rgba(0,0,0,.45);
+		backdrop-filter: blur(8px);
+		border: 1px solid rgba(255,255,255,.15);
+		border-radius: 999px;
+		padding: 6px 12px;
+		max-width: 60vw;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.cam-controls {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 34px;
+		padding-bottom: max(28px, env(safe-area-inset-bottom));
+		pointer-events: auto;
+	}
+
+	.cam-btn {
+		width: 64px;
+		height: 64px;
+		border-radius: 50%;
+		border: 1px solid rgba(255,255,255,.25);
+		background: rgba(20,24,32,.55);
+		backdrop-filter: blur(8px);
+		color: #fff;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		transition: background .15s, transform .1s;
+		-webkit-tap-highlight-color: transparent;
+	}
+	.cam-btn:active { transform: scale(.94); }
+	.cam-btn svg { width: 26px; height: 26px; fill: currentColor; }
+
+	.cam-btn.primary {
+		width: 78px;
+		height: 78px;
+		background: rgba(79,157,255,.85);
+		border: none;
+		box-shadow: 0 6px 24px rgba(79,157,255,.45);
+	}
+	.cam-btn.primary.rec {
+		background: rgba(255,77,93,.9);
+		box-shadow: 0 6px 24px rgba(255,77,93,.5);
+	}
+
+	.cam-rail {
+		position: absolute;
+		right: 14px;
+		bottom: max(90px, calc(env(safe-area-inset-bottom) + 86px));
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		pointer-events: auto;
+	}
+	.rail-btn {
+		width: 46px;
+		height: 46px;
+		border-radius: 50%;
+		border: 1px solid rgba(255,255,255,.2);
+		background: rgba(20,24,32,.5);
+		backdrop-filter: blur(8px);
+		color: #fff;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition: background .15s, transform .1s;
+	}
+	.rail-btn:active { transform: scale(.94); }
+	.rail-btn svg { width: 22px; height: 22px; fill: currentColor; }
+	.rail-btn.active {
+		background: rgba(79,157,255,.95);
+		border-color: rgba(79,157,255,.95);
+		box-shadow: 0 0 14px rgba(79,157,255,.65);
+	}
+	.rail-btn.active svg { fill: #fff; }
+	.rail-btn.unsupported { opacity: .35; }
+
+	/* Large streaming timer. Lives outside the auto-hide overlay so it stays
+	   visible while recording; when "Timer in OBS" is on it is also painted
+	   into the canvas so it appears in the OBS stream. */
+	.cam-timer {
+		position: absolute;
+		top: max(58px, calc(env(safe-area-inset-top) + 58px));
+		left: 50%;
+		transform: translateX(-50%);
+		font-size: clamp(30px, 8vw, 58px);
+		font-weight: 800;
+		font-variant-numeric: tabular-nums;
+		letter-spacing: .05em;
+		color: #fff;
+		text-shadow: 0 2px 10px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.9);
+		background: rgba(0,0,0,.35);
+		backdrop-filter: blur(6px);
+		border: 1px solid rgba(255,255,255,.18);
+		border-radius: 999px;
+		padding: 2px 20px;
+		pointer-events: none;
+		display: none;
+		z-index: 3;
+		white-space: nowrap;
+	}
+	.cam-timer.visible { display: block; }
+
+	/* Auto-hide UI: the overlay (top bar + controls + rail) fades out after
+	   UI_IDLE_MS of inactivity and returns on any touch. */
+	.cam-overlay {
+		opacity: 1;
+		visibility: visible;
+		transition: opacity .5s ease;
+	}
+	.cam-overlay.ui-hidden {
+		opacity: 0;
+		visibility: hidden;
+		transition: opacity .5s ease, visibility 0s linear .5s;
+	}
+
+	/* Physical-device "control deck" skin for the settings panel. */
+	.cam-settings {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		max-height: 84%;
+		overflow-y: auto;
+		background:
+			radial-gradient(130% 80% at 50% 0%, rgba(255,255,255,.07), rgba(255,255,255,0) 50%),
+			linear-gradient(180deg, #20242e 0%, #171b23 45%, #0e1116 100%);
+		border-top: 2px solid rgba(255,255,255,.12);
+		box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 -20px 46px rgba(0,0,0,.6);
+		padding: 0 18px max(22px, env(safe-area-inset-bottom));
+		transform: translateY(105%);
+		transition: transform .28s ease;
+		pointer-events: auto;
+		z-index: 5;
+		border-radius: 18px 18px 0 0;
+	}
+	.cam-settings.open { transform: translateY(0); }
+
+	/* Machined "control deck" header plate. */
+	.deck-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin: 0 -18px 8px;
+		padding: 12px 18px 11px;
+		background: linear-gradient(180deg, #2a2f3a, #1b1f28);
+		border-bottom: 1px solid rgba(255,255,255,.1);
+		box-shadow: inset 0 1px 0 rgba(255,255,255,.08), inset 0 -2px 4px rgba(0,0,0,.35);
+		border-radius: 18px 18px 0 0;
+	}
+	.deck-title { display: flex; flex-direction: column; gap: 1px; }
+	.deck-brand {
+		font-size: 12px;
+		font-weight: 800;
+		letter-spacing: .22em;
+		color: #dde3ee;
+		text-shadow: 0 -1px 0 rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.08);
+	}
+	.deck-model { font-size: 9px; letter-spacing: .18em; color: #7f8aa0; }
+	.deck-power {
+		font-size: 10px;
+		font-weight: 800;
+		letter-spacing: .18em;
+		color: #5a6478;
+		padding: 4px 10px;
+		border-radius: 6px;
+		background: #10131a;
+		border: 1px solid #000;
+		box-shadow: inset 0 1px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.06);
+		font-variant-numeric: tabular-nums;
+	}
+	.deck-power::before {
+		content: "";
+		display: inline-block;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		margin-right: 6px;
+		background: #b0453a;
+		vertical-align: 0;
+		box-shadow: 0 0 6px rgba(176,69,58,.8);
+	}
+	.deck-power.on { color: #8ff0c0; }
+	.deck-power.on::before { background: #34d399; box-shadow: 0 0 8px rgba(52,211,153,.9); }
+
+	.cam-settings .field {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 12px;
+	}
+	.cam-settings select {
+		flex: 0 0 auto;
+		width: 52%;
+		padding: 10px 12px;
+		appearance: none;
+		-webkit-appearance: none;
+		background: linear-gradient(180deg, #2a2f3a, #1b1f28);
+		border: 1px solid #000;
+		border-radius: 9px;
+		color: #dde3ee;
+		font-size: 14px;
+		font-weight: 600;
+		box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 2px 3px rgba(0,0,0,.5);
+		background-image: linear-gradient(45deg, transparent 50%, #8b93a7 50%), linear-gradient(135deg, #8b93a7 50%, transparent 50%);
+		background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+		background-size: 5px 5px;
+		background-repeat: no-repeat;
+	}
+	.cam-settings .field label { font-size: 13px; color: #cfd6e4; font-weight: 600; }
+
+	.sec-label {
+		font-size: 10px;
+		font-weight: 800;
+		letter-spacing: .18em;
+		color: #9aa5b8;
+		text-transform: uppercase;
+		margin: 16px 0 10px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		text-shadow: 0 1px 0 rgba(0,0,0,.6);
+	}
+	.sec-label::before {
+		content: "";
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: #fbbf24;
+		box-shadow: 0 0 8px rgba(251,191,36,.7);
+		flex: 0 0 8px;
+	}
+	.sec-label:first-child { margin-top: 12px; }
+
+	.slider-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+	.slider-row label { flex: 0 0 88px; font-size: 13px; color: #cfd6e4; font-weight: 600; }
+	.slider-row input[type=range] {
+		flex: 1;
+		height: 22px;
+		appearance: none;
+		-webkit-appearance: none;
+		background: transparent;
+		margin: 0;
+	}
+	.slider-row input[type=range]::-webkit-slider-runnable-track {
+		height: 8px;
+		border-radius: 4px;
+		background: linear-gradient(180deg, #0a0c10, #1b2029);
+		border: 1px solid #000;
+		box-shadow: inset 0 1px 3px rgba(0,0,0,.8);
+	}
+	.slider-row input[type=range]::-webkit-slider-thumb {
+		appearance: none;
+		-webkit-appearance: none;
+		width: 22px;
+		height: 22px;
+		margin-top: -8px;
+		border-radius: 50%;
+		background: radial-gradient(circle at 35% 30%, #4d5666, #232833 70%);
+		border: 1px solid #000;
+		box-shadow: 0 1px 0 rgba(255,255,255,.15), inset 0 1px 2px rgba(0,0,0,.5);
+	}
+	.slider-row input[type=range]::-moz-range-track {
+		height: 8px;
+		border-radius: 4px;
+		background: linear-gradient(180deg, #0a0c10, #1b2029);
+		border: 1px solid #000;
+	}
+	.slider-row input[type=range]::-moz-range-thumb {
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: radial-gradient(circle at 35% 30%, #4d5666, #232833 70%);
+		border: 1px solid #000;
+	}
+	.slider-row .val {
+		flex: 0 0 40px;
+		text-align: right;
+		font-size: 12px;
+		color: #8ff0c0;
+		font-family: "Cascadia Mono", Consolas, monospace;
+		font-variant-numeric: tabular-nums;
+		background: #0a0d12;
+		border: 1px solid #000;
+		border-radius: 5px;
+		padding: 3px 5px;
+		box-shadow: inset 0 1px 3px rgba(0,0,0,.8);
+	}
+
+	.toggle-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+	.toggle-row label { flex: 1; font-size: 13px; color: #cfd6e4; font-weight: 600; }
+	.switch { position: relative; width: 52px; height: 26px; flex: 0 0 52px; }
+	.switch input { opacity: 0; width: 0; height: 0; }
+	.slider-toggle {
+		position: absolute;
+		inset: 0;
+		border-radius: 999px;
+		background: linear-gradient(180deg, #0d1015, #1e232c);
+		border: 1px solid #000;
+		cursor: pointer;
+		transition: background .15s;
+		box-shadow: inset 0 1px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.06);
+	}
+	.slider-toggle::before {
+		content: "";
+		position: absolute;
+		width: 20px;
+		height: 20px;
+		left: 2px;
+		top: 2px;
+		border-radius: 50%;
+		background: radial-gradient(circle at 35% 30%, #8b93a7, #4a5160 70%);
+		border: 1px solid #000;
+		transition: transform .15s;
+		box-shadow: 0 1px 2px rgba(0,0,0,.6);
+	}
+	.switch input:checked + .slider-toggle {
+		background: linear-gradient(180deg, #1e6fdb, #2f7fe0);
+		box-shadow: inset 0 1px 3px rgba(0,0,0,.4), 0 0 10px rgba(79,157,255,.35);
+	}
+	.switch input:checked + .slider-toggle::before { transform: translateX(26px); }
+
+	.color-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+	.color-row label { flex: 1; font-size: 13px; color: #cfd6e4; font-weight: 600; }
+	.color-row input[type=color] {
+		width: 46px;
+		height: 32px;
+		padding: 2px;
+		border: 1px solid #000;
+		border-radius: 8px;
+		background: #10131a;
+		cursor: pointer;
+		box-shadow: inset 0 1px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.06);
+	}
+	.color-row .val {
+		flex: 0 0 62px;
+		text-align: right;
+		font-size: 11px;
+		color: #8ff0c0;
+		font-family: "Cascadia Mono", Consolas, monospace;
+	}
+
+	.close-row { text-align: center; margin-top: 6px; }
+	.close-row button {
+		background: linear-gradient(180deg, #2a2f3a, #1b1f28);
+		color: #9aa5b8;
+		border: 1px solid #000;
+		border-radius: 9px;
+		font-size: 13px;
+		font-weight: 700;
+		letter-spacing: .12em;
+		cursor: pointer;
+		padding: 10px 26px;
+		box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 2px 3px rgba(0,0,0,.5);
+	}
+
+	/* Live viewer chip (top bar). */
+	.viewer-chip {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 11px;
+		font-weight: 800;
+		letter-spacing: .1em;
+		color: #fff;
+		background: rgba(0,0,0,.45);
+		backdrop-filter: blur(8px);
+		border: 1px solid rgba(255,255,255,.15);
+		border-radius: 999px;
+		padding: 6px 12px;
+		pointer-events: auto;
+		cursor: pointer;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+	.viewer-chip::before { content: "\25CF"; font-size: 8px; color: #5a6478; margin-right: 4px; }
+	.viewer-chip.on { border-color: rgba(52,211,153,.5); color: #d9ffe9; }
+	.viewer-chip.on::before { color: #34d399; text-shadow: 0 0 8px rgba(52,211,153,.9); }
+
+	/* Digital zoom controls on the rail. */
+	.zoom-block {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 4px;
+	}
+	.zoom-btn {
+		width: 42px;
+		height: 42px;
+		border-radius: 10px;
+		border: 1px solid rgba(255,255,255,.2);
+		background: rgba(10,14,20,.72);
+		backdrop-filter: blur(8px);
+		color: #8ff0c0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		transition: transform .1s, background .15s;
+	}
+	.zoom-btn:active { transform: scale(.92); }
+	.zoom-btn svg { width: 20px; height: 20px; fill: currentColor; }
+	.zoom-btn.unsupported { opacity: .3; }
+	.zoom-val {
+		font-family: "Cascadia Mono", Consolas, monospace;
+		font-size: 10px;
+		font-weight: 700;
+		color: #8ff0c0;
+		background: rgba(0,0,0,.55);
+		border: 1px solid rgba(255,255,255,.15);
+		border-radius: 6px;
+		padding: 2px 5px;
+		text-align: center;
+		min-width: 42px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* Viewer drawer (bottom sheet listing live viewers). */
+	.viewer-backdrop {
+		position: absolute;
+		inset: 0;
+		background: rgba(0,0,0,.45);
+		opacity: 0;
+		visibility: hidden;
+		transition: opacity .25s ease;
+		z-index: 6;
+		pointer-events: auto;
+	}
+	.viewer-backdrop.open { opacity: 1; visibility: visible; }
+	.viewer-drawer {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 7;
+		background:
+			radial-gradient(130% 80% at 50% 0%, rgba(255,255,255,.07), rgba(255,255,255,0) 50%),
+			linear-gradient(180deg, #20242e 0%, #14181f 60%, #0d1015 100%);
+		border-top: 2px solid rgba(255,255,255,.12);
+		border-radius: 18px 18px 0 0;
+		padding: 14px 18px max(22px, env(safe-area-inset-bottom));
+		transform: translateY(105%);
+		transition: transform .28s ease;
+		pointer-events: auto;
+		max-height: 60%;
+		overflow-y: auto;
+	}
+	.viewer-drawer.open { transform: translateY(0); }
+	.viewer-drawer-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-bottom: 10px;
+	}
+	.viewer-drawer-title { font-size: 11px; font-weight: 800; letter-spacing: .18em; color: #9aa5b8; }
+	.viewer-close {
+		background: transparent;
+		border: none;
+		color: #8b93a7;
+		font-size: 16px;
+		cursor: pointer;
+		padding: 4px 8px;
+	}
+	.viewer-item {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 12px 8px;
+		border-bottom: 1px solid rgba(255,255,255,.08);
+	}
+	.viewer-item:last-child { border-bottom: none; }
+	.viewer-item::before {
+		content: "\25CF";
+		font-size: 9px;
+		color: #34d399;
+		text-shadow: 0 0 8px rgba(52,211,153,.9);
+		flex: 0 0 auto;
+		margin-right: 10px;
+	}
+	.viewer-name {
+		font-size: 14px;
+		font-weight: 700;
+		color: #eef1f7;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.viewer-meta { font-size: 11px; color: #8b93a7; text-align: right; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+	.viewer-empty { padding: 18px 4px; text-align: center; font-size: 13px; color: #8b93a7; }
+
+	/* Viewer mode (?view=1): hide camera-only controls, keep fullscreen. */
+	body.view-mode .cam-controls,
+	body.view-mode #btnTorch,
+	body.view-mode #btnSettings,
+	body.view-mode .zoom-block,
+	body.view-mode #viewerChip { display: none; }
+	body.view-mode .cam-rail { bottom: max(22px, env(safe-area-inset-bottom)); }
+	body.view-mode .cam-timer { display: none; }
+</style>
+</head>
+<body>
+<div class="cam-app" id="app">
+	<video id="preview" autoplay playsinline muted></video>
+	<div id="timerOverlay" class="cam-timer">00:00</div>
+
+	<div class="cam-overlay">
+		<div class="cam-top">
+			<div class="cam-brand">BUBBLELORECAM</div>
+			<div style="display:flex;align-items:center;gap:8px;">
+				<button id="viewerChip" class="viewer-chip" title="Viewers">0 VIEWERS</button>
+				<div class="cam-status"><span id="dot" class="status-dot warn"></span><span id="status">Not started</span></div>
+			</div>
+		</div>
+		<div class="cam-controls">
+			<button id="btnSwitch" class="cam-btn" title="Switch camera" aria-label="Switch camera">
+				<svg viewBox="0 0 24 24"><path d="M20 4h-3.2L15 2H9L7.2 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM12 18a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
+			</button>
+			<button id="btnStart" class="cam-btn primary" title="Start camera" aria-label="Start or stop camera">
+				<svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+				<svg id="iconStop" viewBox="0 0 24 24" style="display:none;"><path d="M6 6h12v12H6z"/></svg>
+			</button>
+			<button id="btnRotate" class="cam-btn" title="Rotate portrait/landscape" aria-label="Rotate orientation">
+				<svg viewBox="0 0 24 24"><path d="M7.5 21h9a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-9a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2zM9 6h6v9H9z"/><path d="M12 17.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2z" fill="#05070c"/></svg>
+			</button>
+		</div>
+		<div class="cam-rail">
+			<div class="zoom-block">
+				<button id="btnZoomIn" class="rail-btn zoom-btn" title="Zoom in" aria-label="Zoom in">
+					<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+				</button>
+				<span id="zoomVal" class="zoom-val">—</span>
+				<button id="btnZoomOut" class="rail-btn zoom-btn" title="Zoom out" aria-label="Zoom out">
+					<svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg>
+				</button>
+			</div>
+			<button id="btnTorch" class="rail-btn" title="Flashlight" aria-label="Toggle flashlight">
+				<svg viewBox="0 0 24 24"><path d="M13 2 3.5 13.5H11l-1.5 8.5 9.5-11H12l1-9z"/></svg>
+			</button>
+			<button id="btnFs" class="rail-btn" title="Fullscreen" aria-label="Toggle fullscreen">
+				<svg id="iconExpand" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+				<svg id="iconCompress" viewBox="0 0 24 24" style="display:none;"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
+			</button>
+			<button id="btnSettings" class="rail-btn" title="Settings" aria-label="Settings">
+				<svg viewBox="0 0 24 24"><path d="M19.4 13a7.8 7.8 0 0 0 .1-1c0-.3 0-.7-.1-1l2.1-1.7a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a8 8 0 0 0-1.7-1L14.4 2.2a.5.5 0 0 0-.5-.2h-4a.5.5 0 0 0-.5.4l-.4 2.6a8 8 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.5 11c-.1.3-.1.7-.1 1s0 .7.1 1l-2.1 1.7a.5.5 0 0 0-.1.6l2 3.5c.1.2.4.3.6.2l2.5-1c.5.4 1.1.8 1.7 1l.4 2.6c0 .2.2.4.5.4h4c.2 0 .4-.2.5-.4l.4-2.6a8 8 0 0 0 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.5c.1-.2 0-.5-.1-.6L19.4 13zM12 15.5A3.5 3.5 0 1 1 12 8a3.5 3.5 0 0 1 0 7.5z"/></svg>
+			</button>
+		</div>
+	</div>
+
+	<div class="cam-settings" id="settingsPanel">
+		<div class="deck-head">
+			<div class="deck-title">
+				<span class="deck-brand">BUBBLELORECAM</span>
+				<span class="deck-model">CONTROL DECK &middot; BC-1</span>
+			</div>
+			<span class="deck-power" id="deckPower">STANDBY</span>
+		</div>
+		<div class="sec-label">Capture</div>
+		<div class="field">
+			<label>Resolution</label>
+			<select id="resolution">
+				<option value="640x480">640 × 480</option>
+				<option value="1280x720" selected>1280 × 720 (recommended)</option>
+				<option value="1920x1080">1920 × 1080</option>
+			</select>
+		</div>
+		<div class="field">
+			<label>Frame rate</label>
+			<select id="fps">
+				<option value="24">24 FPS</option>
+				<option value="30" selected>30 FPS</option>
+				<option value="60">60 FPS</option>
+			</select>
+		</div>
+
+		<div class="sec-label">Enhance</div>
+		<div class="slider-row">
+			<label>Brightness</label>
+			<input type="range" id="bright" min="40" max="180" value="100" step="1">
+			<span class="val" id="brightVal">100</span>
+		</div>
+		<div class="slider-row">
+			<label>Contrast</label>
+			<input type="range" id="contrast" min="40" max="180" value="100" step="1">
+			<span class="val" id="contrastVal">100</span>
+		</div>
+		<div class="slider-row">
+			<label>Saturation</label>
+			<input type="range" id="saturation" min="0" max="220" value="100" step="1">
+			<span class="val" id="saturationVal">100</span>
+		</div>
+		<div class="slider-row">
+			<label>Hue</label>
+			<input type="range" id="hue" min="-180" max="180" value="0" step="1">
+			<span class="val" id="hueVal">0</span>
+		</div>
+
+		<div class="sec-label">Effect preset</div>
+		<div class="field">
+			<label>Effect</label>
+			<select id="effPreset">
+				<option value="none" selected>None</option>
+				<option value="vivid">Vivid</option>
+				<option value="warm">Warm</option>
+				<option value="cool">Cool</option>
+				<option value="sepia">Sepia</option>
+				<option value="bw">Black &amp; White</option>
+				<option value="invert">Invert</option>
+				<option value="vintage">Vintage</option>
+			</select>
+		</div>
+
+		<div class="sec-label">Overlay</div>
+		<div class="toggle-row">
+			<label>Timer in OBS</label>
+			<div class="switch"><input type="checkbox" id="timerObs"><label class="slider-toggle" for="timerObs"></label></div>
+		</div>
+
+		<div class="sec-label">Transform</div>
+		<div class="field">
+			<label>Rotate</label>
+			<select id="rotateSel">
+				<option value="0" selected>0°</option>
+				<option value="90">90°</option>
+				<option value="180">180°</option>
+				<option value="270">270°</option>
+			</select>
+		</div>
+		<div class="toggle-row">
+			<label>Mirror (selfie)</label>
+			<div class="switch"><input type="checkbox" id="mirror"><label class="slider-toggle" for="mirror"></label></div>
+		</div>
+		<div class="toggle-row">
+			<label>Flip vertical</label>
+			<div class="switch"><input type="checkbox" id="flip"><label class="slider-toggle" for="flip"></label></div>
+		</div>
+
+		<div class="sec-label">Background (chroma key)</div>
+		<div class="field">
+			<label>Mode</label>
+			<select id="bgMode">
+				<option value="none" selected>Off — keep video</option>
+				<option value="green">Green screen</option>
+				<option value="color">Color screen</option>
+			</select>
+		</div>
+		<div class="color-row" id="keyColorRow">
+			<label>Key color</label>
+			<input type="color" id="keyColor" value="#00ff00">
+			<span class="val" id="keyColorVal">#00ff00</span>
+		</div>
+		<div class="slider-row">
+			<label>Tolerance</label>
+			<input type="range" id="keyTol" min="10" max="200" value="60" step="1">
+			<span class="val" id="keyTolVal">60</span>
+		</div>
+		<div class="color-row" id="bgColorRow">
+			<label>Background</label>
+			<input type="color" id="bgColor" value="#000000">
+			<span class="val" id="bgColorVal">#000000</span>
+		</div>
+
+		<div class="close-row"><button id="btnCloseSettings">Close</button></div>
+	</div>
+
+	<div class="viewer-backdrop" id="viewerBackdrop"></div>
+	<div class="viewer-drawer" id="viewerDrawer">
+		<div class="viewer-drawer-head">
+			<span class="viewer-drawer-title">LIVE VIEWERS</span>
+			<button id="btnCloseViewers" class="viewer-close" aria-label="Close">&#10005;</button>
+		</div>
+		<div class="viewer-list" id="viewerList"></div>
+	</div>
+</div>
+
+<script src="/static/js/camera.js"></script>
+</body>
+</html>

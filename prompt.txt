@@ -1,0 +1,1874 @@
+# Build a Windows 11 Go Application: Android Wi-Fi Camera → OBS
+
+You are a senior Go engineer specializing in networking, WebRTC, Windows desktop applications, and OBS integrations.
+
+Build a complete, production-quality MVP Windows 11 application in **Go** that allows an Android phone to be used as a **wireless camera source for OBS over a local Wi-Fi/LAN network**, without installing any application on the Android phone.
+
+The final application must compile into a standalone Windows `.exe`.
+
+The Android phone should only need a modern browser such as Google Chrome.
+
+---
+
+# 1. Product Goal
+
+Create a Windows application called:
+
+**LAN Camera Bridge**
+
+The application runs on a Windows 11 computer and creates a local web server.
+
+An Android phone connected to the same Wi-Fi/LAN network opens a URL displayed by the application.
+
+Example:
+
+```text
+http://192.168.1.25:8765
+```
+
+The phone opens the page in Chrome.
+
+The page requests permission to access:
+
+* Camera
+* Microphone optionally
+
+After permission is granted, the phone streams its camera over the local network using WebRTC.
+
+The Windows application receives the WebRTC stream.
+
+OBS should then be able to receive the camera feed.
+
+The entire system should work without installing an Android application.
+
+---
+
+# 2. Primary Requirements
+
+The application MUST:
+
+1. Be written in Go.
+2. Target Windows 11.
+3. Compile into a standalone `.exe`.
+4. Require no Go installation on the target Windows machine.
+5. Require no Android application.
+6. Work over a normal local Wi-Fi network.
+7. Automatically detect the computer's usable LAN IPv4 address.
+8. Automatically select an available TCP port.
+9. Display the IP address and port clearly.
+10. Generate the phone connection URL automatically.
+11. Provide a browser-based camera interface for Android.
+12. Request camera permission from the browser.
+13. Stream video using WebRTC.
+14. Display connection status.
+15. Allow the user to disconnect the phone.
+16. Support at least one connected phone in the MVP.
+17. Provide a help/instructions screen.
+18. Provide an OBS setup guide.
+19. Log useful diagnostic information.
+20. Handle network errors gracefully.
+
+---
+
+# 3. Important Architecture Decision
+
+Do NOT build this as an Android application.
+
+The Android device must only use a browser.
+
+The architecture should be:
+
+```text
+                    LOCAL NETWORK
+
+        ┌─────────────────────────────┐
+        │          Wi-Fi Router       │
+        └──────────────┬──────────────┘
+                       │
+              ┌────────┴────────┐
+              │                 │
+             Wi-Fi           Ethernet
+              │                 │
+              ▼                 ▼
+        ┌───────────┐     ┌──────────────┐
+        │  Android  │     │ Windows 11   │
+        │   Phone   │     │   Computer   │
+        │           │     │              │
+        │ Chrome    │     │ LAN Camera   │
+        │ Camera    │     │ Bridge       │
+        └─────┬─────┘     │              │
+              │            │ Web Server   │
+              │ WebRTC     │ WebRTC       │
+              └───────────►│ Gateway      │
+                           │              │
+                           └──────┬───────┘
+                                  │
+                                  ▼
+                                OBS
+```
+
+Use WebRTC for the camera transport because low latency is important.
+
+---
+
+# 4. Technology Stack
+
+Use:
+
+### Backend
+
+Go 1.24+ or the latest stable Go version available.
+
+Prefer:
+
+```text
+github.com/pion/webrtc/v4
+```
+
+for WebRTC.
+
+Use Go's standard library wherever practical:
+
+```text
+net/http
+net
+os
+fmt
+log
+encoding/json
+html/template
+embed
+sync
+time
+runtime
+```
+
+Avoid unnecessary dependencies.
+
+---
+
+# 5. Frontend
+
+The phone web interface should be embedded directly into the Go executable.
+
+Use:
+
+```go
+//go:embed
+```
+
+so that the final executable contains all HTML/CSS/JavaScript.
+
+The user should NOT need separate HTML files.
+
+The final `.exe` should be self-contained.
+
+The browser interface should be responsive and optimized for Android mobile screens.
+
+Use plain:
+
+```text
+HTML
+CSS
+JavaScript
+```
+
+Avoid React, Vue, Angular, Node.js, npm, or other frontend build systems for this MVP.
+
+The goal is a single executable.
+
+---
+
+# 6. Android Camera Page
+
+Create a mobile-friendly page:
+
+```text
+LAN Camera Bridge
+```
+
+When opened on Android Chrome:
+
+1. Display the application name.
+2. Display a short explanation.
+3. Show a "Start Camera" button.
+4. Request camera permission.
+5. Access the phone camera using:
+
+```javascript
+navigator.mediaDevices.getUserMedia()
+```
+
+Use:
+
+```javascript
+{
+    video: {
+        facingMode: "environment"
+    },
+    audio: false
+}
+```
+
+Allow the user to switch between:
+
+```text
+Rear Camera
+Front Camera
+```
+
+if supported.
+
+Add:
+
+```text
+Start Camera
+Stop Camera
+Switch Camera
+```
+
+controls.
+
+Show a live preview.
+
+Display:
+
+```text
+Connected
+Streaming
+Disconnected
+Camera Permission Denied
+Connection Error
+```
+
+states.
+
+---
+
+# 7. WebRTC Signaling
+
+Implement WebRTC signaling through the Go HTTP server.
+
+You may use WebSocket for signaling.
+
+Prefer a simple signaling protocol.
+
+Example:
+
+```text
+Phone
+  │
+  │ HTTP/WebSocket
+  ▼
+Go Signaling Server
+  │
+  │ WebRTC
+  ▼
+Pion WebRTC
+```
+
+Exchange:
+
+```text
+SDP Offer
+SDP Answer
+ICE Candidates
+```
+
+between browser and Go server.
+
+Use Pion WebRTC on the Go side.
+
+Do not use a cloud signaling server.
+
+Everything must remain on the local network.
+
+---
+
+# 8. Video Reception
+
+The Go application must receive the video track from the Android browser.
+
+Handle:
+
+```text
+TrackRemote
+RTP packets
+VP8 / VP9 / H264 where practical
+```
+
+Prefer codecs supported reliably by Android Chrome and Pion.
+
+At minimum, ensure:
+
+```text
+VP8
+```
+
+works.
+
+The implementation should negotiate codecs properly rather than assuming a codec blindly.
+
+Log the negotiated codec.
+
+Example:
+
+```text
+WebRTC connection established
+Video codec: VP8
+Resolution: 1280x720
+```
+
+---
+
+# 9. OBS Integration
+
+The MVP must provide a practical way for OBS to receive the video.
+
+The preferred approach is to expose a local browser-compatible video page that OBS can capture using:
+
+```text
+OBS → Browser Source
+```
+
+Create an OBS output page such as:
+
+```text
+http://192.168.1.25:8765/obs
+```
+
+The `/obs` page should automatically display the received phone camera stream.
+
+It should contain:
+
+* Video only
+* No unnecessary UI
+* Black background
+* Full-width/full-height video
+* `object-fit: contain` or `cover`
+* No scrollbars
+* No visible controls unless necessary
+
+The OBS instructions should tell the user:
+
+```text
+OBS
+→ Sources
+→ +
+→ Browser
+→ URL:
+http://192.168.1.25:8765/obs
+```
+
+Set recommended dimensions:
+
+```text
+Width: 1280
+Height: 720
+```
+
+The application should display this OBS URL prominently.
+
+---
+
+# 10. Important OBS Consideration
+
+Because OBS Browser Source uses Chromium, make the `/obs` page compatible with OBS's embedded browser.
+
+Do not depend on features that are unavailable in OBS's Chromium environment.
+
+The phone-to-server WebRTC connection should be separate from the OBS browser page where possible.
+
+The architecture should be:
+
+```text
+Android Chrome
+      │
+      │ WebRTC
+      ▼
+Go/Pion
+      │
+      │ local distribution
+      ▼
+OBS Browser Source
+```
+
+Do not require OBS to connect directly to the Android phone.
+
+---
+
+# 11. Main Windows Application UI
+
+Create a simple native-looking desktop UI.
+
+For the MVP, avoid unnecessarily complicated GUI frameworks.
+
+A lightweight approach is acceptable, including:
+
+* embedded local web UI
+* minimal native window
+* or a lightweight Go Windows GUI framework
+
+The application must nevertheless behave like a normal Windows application.
+
+When launched, it should immediately show:
+
+```text
+LAN Camera Bridge
+
+Status:
+● Running
+
+Server:
+192.168.1.25:8765
+
+Phone URL:
+http://192.168.1.25:8765
+
+OBS URL:
+http://192.168.1.25:8765/obs
+```
+
+Provide buttons:
+
+```text
+Copy Phone URL
+Copy OBS URL
+Open Phone Page
+Open OBS Page
+Help
+Settings
+Stop Server
+Exit
+```
+
+---
+
+# 12. IP Address Detection
+
+Automatically detect the computer's LAN IPv4 address.
+
+Do NOT simply use:
+
+```text
+127.0.0.1
+```
+
+Find a usable local IPv4 address such as:
+
+```text
+192.168.1.25
+```
+
+or:
+
+```text
+10.0.0.25
+```
+
+or:
+
+```text
+172.16.x.x
+```
+
+Prefer the interface that has the default route.
+
+Ignore:
+
+```text
+127.0.0.1
+169.254.x.x
+virtual adapters
+Docker adapters
+VMware adapters
+Hyper-V adapters
+VPN adapters
+```
+
+where possible.
+
+However, provide a dropdown/list allowing the user to manually select a network interface if automatic detection chooses incorrectly.
+
+Display:
+
+```text
+Network Interface:
+Ethernet
+
+IP Address:
+192.168.1.25
+```
+
+---
+
+# 13. Port Selection
+
+Default to:
+
+```text
+8765
+```
+
+If the port is already occupied, automatically find another available port.
+
+For example:
+
+```text
+8765
+8766
+8767
+...
+```
+
+Display the actual port being used.
+
+Example:
+
+```text
+Server:
+192.168.1.25:8766
+```
+
+All URLs must use the actual port.
+
+---
+
+# 14. Windows Firewall
+
+The application must detect possible Windows Firewall problems.
+
+At startup, explain:
+
+```text
+Your phone must be able to reach this computer on the selected TCP port.
+
+If Windows Firewall blocks the application, allow LAN/private network access when Windows asks.
+```
+
+Do NOT silently modify firewall rules unless absolutely necessary.
+
+Prefer asking Windows to allow the application when appropriate.
+
+Document manual firewall instructions in Help.
+
+Example:
+
+```text
+Windows Security
+→ Windows Defender Firewall
+→ Advanced settings
+→ Inbound Rules
+```
+
+The application should make it clear that the network should preferably be a:
+
+```text
+Private network
+```
+
+rather than Public.
+
+---
+
+# 15. Security
+
+This application is intended for LAN use.
+
+Do not expose the service to the public Internet.
+
+Bind appropriately for LAN access.
+
+Avoid:
+
+```text
+0.0.0.0
+```
+
+if doing so would unnecessarily expose services, but ensure the phone can reach the server.
+
+If binding to:
+
+```text
+0.0.0.0
+```
+
+is required, document the security implications.
+
+Add a simple randomly generated session token for the camera connection.
+
+Example:
+
+```text
+Camera Session:
+7F92-A81D
+```
+
+The phone URL could optionally be:
+
+```text
+http://192.168.1.25:8765/camera?token=7F92-A81D
+```
+
+This prevents random devices on the LAN from immediately accessing the camera session.
+
+Generate a new token every time the application starts.
+
+---
+
+# 16. Connection State
+
+The desktop UI must display:
+
+```text
+Waiting for phone...
+```
+
+When the phone connects:
+
+```text
+Phone connected
+
+Camera:
+Rear Camera
+
+Resolution:
+1280x720
+
+Frame Rate:
+30 FPS
+
+Codec:
+VP8
+
+WebRTC:
+Connected
+```
+
+When disconnected:
+
+```text
+Phone disconnected
+
+Waiting for phone...
+```
+
+Track:
+
+```text
+connected
+disconnected
+reconnecting
+failed
+```
+
+states.
+
+---
+
+# 17. Camera Controls
+
+The Android browser page should provide:
+
+```text
+Start Camera
+Stop Camera
+Switch Camera
+```
+
+If supported, provide:
+
+```text
+Resolution
+```
+
+options:
+
+```text
+640x480
+1280x720
+1920x1080
+```
+
+and frame rates:
+
+```text
+24 FPS
+30 FPS
+60 FPS
+```
+
+Do not force unsupported resolutions.
+
+Use browser capability detection.
+
+Start with:
+
+```text
+1280x720 @ 30 FPS
+```
+
+as the default because this is appropriate for OBS streaming.
+
+---
+
+# 18. Orientation
+
+Handle phone rotation.
+
+The video should correctly adapt between:
+
+```text
+Portrait
+Landscape
+```
+
+where possible.
+
+Provide an option:
+
+```text
+Landscape Mode
+```
+
+and recommend landscape orientation for OBS.
+
+Display:
+
+```text
+For best OBS results, rotate your phone horizontally.
+```
+
+---
+
+# 19. Audio
+
+Audio is optional for the first MVP.
+
+However, architect the WebRTC implementation so audio can be added later.
+
+The MVP may use:
+
+```javascript
+audio: false
+```
+
+Initially.
+
+Do NOT allow audio to complicate the first implementation.
+
+---
+
+# 20. Latency
+
+Optimize for low latency.
+
+Use:
+
+```text
+WebRTC
+```
+
+rather than:
+
+```text
+HTTP polling
+MJPEG
+base64 JPEG
+```
+
+Do not continuously send JPEG images.
+
+The target should be approximately:
+
+```text
+< 200 ms
+```
+
+on a good local Wi-Fi network.
+
+Do not promise a specific latency; display actual measured/estimated statistics where practical.
+
+---
+
+# 21. Statistics
+
+Implement basic WebRTC statistics where practical.
+
+Display:
+
+```text
+Resolution
+FPS
+Bitrate
+Packet Loss
+Latency
+Codec
+Connection State
+```
+
+on the desktop UI.
+
+Example:
+
+```text
+STREAM STATUS
+
+Connected
+
+Resolution     1280 × 720
+FPS            30
+Bitrate        2.4 Mbps
+Packet Loss    0.1%
+Codec          VP8
+Latency        45 ms
+```
+
+---
+
+# 22. Help Screen
+
+The application MUST have a comprehensive Help screen.
+
+When the application starts, the user should immediately be able to see the connection instructions.
+
+The Help screen should explain:
+
+## Step 1 — Connect both devices
+
+Connect:
+
+```text
+Android phone
+Windows computer
+```
+
+to the same Wi-Fi/LAN network.
+
+Example:
+
+```text
+Phone:
+Wi-Fi
+
+Computer:
+Ethernet
+```
+
+This is valid as long as both are on the same LAN.
+
+## Step 2 — Open the phone URL
+
+Example:
+
+```text
+http://192.168.1.25:8765
+```
+
+Open this URL in Android Chrome.
+
+## Step 3 — Allow camera permission
+
+Tap:
+
+```text
+Allow
+```
+
+when Chrome asks for camera permission.
+
+## Step 4 — Start Camera
+
+Tap:
+
+```text
+Start Camera
+```
+
+## Step 5 — Configure OBS
+
+Open OBS.
+
+Select:
+
+```text
+Sources
+→ +
+→ Browser
+```
+
+Use:
+
+```text
+http://192.168.1.25:8765/obs
+```
+
+Recommended:
+
+```text
+Width: 1280
+Height: 720
+```
+
+Click:
+
+```text
+OK
+```
+
+The phone camera should appear in OBS.
+
+---
+
+# 23. Troubleshooting Help
+
+Include troubleshooting for:
+
+### Phone cannot open URL
+
+Check:
+
+```text
+Both devices are on same LAN
+Windows Firewall
+Correct IP address
+Correct port
+VPN disabled
+Guest Wi-Fi isolation disabled
+```
+
+### Camera permission denied
+
+Explain how to reset Chrome camera permissions.
+
+### OBS shows black screen
+
+Check:
+
+```text
+Phone is connected
+Camera is started
+Correct OBS URL
+OBS Browser Source dimensions
+```
+
+### Connection works but video is slow
+
+Suggest:
+
+```text
+Use 5 GHz Wi-Fi
+Move phone closer to router
+Use 720p
+Use 30 FPS
+Avoid congested Wi-Fi
+```
+
+### Wrong IP address
+
+Allow manual network-interface selection.
+
+---
+
+# 24. QR Code
+
+Add a QR code to the desktop UI.
+
+The QR code should encode the exact phone URL.
+
+Example:
+
+```text
+http://192.168.1.25:8765/?token=7F92-A81D
+```
+
+The user should be able to:
+
+1. Open the camera on Android.
+2. Scan the QR code.
+3. Chrome opens the camera page.
+
+This greatly improves usability.
+
+Generate the QR code locally in Go.
+
+Do not use an online QR code API.
+
+---
+
+# 25. Copy Buttons
+
+Add:
+
+```text
+Copy Phone URL
+Copy OBS URL
+```
+
+using the Windows clipboard.
+
+After clicking:
+
+```text
+Copied!
+```
+
+should appear briefly.
+
+---
+
+# 26. Open Browser Buttons
+
+Add:
+
+```text
+Open Phone Page
+Open OBS Page
+```
+
+using the default Windows browser.
+
+For example:
+
+```text
+http://192.168.1.25:8765
+```
+
+and:
+
+```text
+http://192.168.1.25:8765/obs
+```
+
+---
+
+# 27. Logging
+
+Implement structured logging.
+
+Logs should show:
+
+```text
+Application started
+Detected interface: Ethernet
+Detected IP: 192.168.1.25
+Server started on port 8765
+Phone connected
+WebRTC negotiation started
+Codec negotiated: VP8
+Camera stream started
+Phone disconnected
+```
+
+Write logs to:
+
+```text
+logs/
+```
+
+relative to the application executable or an appropriate Windows application-data directory.
+
+Do not log sensitive data unnecessarily.
+
+---
+
+# 28. Configuration
+
+Persist basic configuration locally.
+
+Configuration should include:
+
+```text
+preferred_port
+preferred_network_interface
+default_resolution
+default_fps
+```
+
+Use a simple JSON configuration file.
+
+Example:
+
+```json
+{
+  "preferred_port": 8765,
+  "preferred_interface": "Ethernet",
+  "default_resolution": "1280x720",
+  "default_fps": 30
+}
+```
+
+Do not require a database.
+
+---
+
+# 29. Project Structure
+
+Use a clean Go project structure.
+
+Example:
+
+```text
+lan-camera-bridge/
+│
+├── cmd/
+│   └── lan-camera-bridge/
+│       └── main.go
+│
+├── internal/
+│   ├── server/
+│   │   ├── server.go
+│   │   ├── routes.go
+│   │   └── signaling.go
+│   │
+│   ├── webrtc/
+│   │   ├── peer.go
+│   │   ├── receiver.go
+│   │   └── stats.go
+│   │
+│   ├── network/
+│   │   └── interfaces.go
+│   │
+│   ├── config/
+│   │   └── config.go
+│   │
+│   └── session/
+│       └── session.go
+│
+├── web/
+│   ├── index.html
+│   ├── camera.html
+│   ├── obs.html
+│   ├── help.html
+│   ├── css/
+│   │   └── style.css
+│   └── js/
+│       ├── camera.js
+│       └── obs.js
+│
+├── assets/
+│
+├── scripts/
+│   └── build-windows.ps1
+│
+├── go.mod
+├── go.sum
+├── README.md
+└── LICENSE
+```
+
+You may modify the structure if there is a better Go architecture, but keep the project clean and maintainable.
+
+---
+
+# 30. Embedded Web Assets
+
+Use:
+
+```go
+embed
+```
+
+to embed:
+
+```text
+HTML
+CSS
+JavaScript
+images
+```
+
+into the executable.
+
+The final executable must work when copied to another Windows 11 machine.
+
+Do not require:
+
+```text
+node_modules
+npm
+Python
+Go
+external web server
+```
+
+on the target machine.
+
+---
+
+# 31. Windows Build
+
+Create:
+
+```text
+scripts/build-windows.ps1
+```
+
+that builds:
+
+```text
+lan-camera-bridge.exe
+```
+
+Use:
+
+```powershell
+$env:GOOS="windows"
+$env:GOARCH="amd64"
+go build -ldflags="-s -w" -o dist/lan-camera-bridge.exe ./cmd/lan-camera-bridge
+```
+
+If CGO is not required, disable it:
+
+```powershell
+$env:CGO_ENABLED="0"
+```
+
+The application should preferably be pure Go.
+
+---
+
+# 32. Installer
+
+For the MVP, provide at minimum:
+
+```text
+dist/
+└── lan-camera-bridge.exe
+```
+
+Also create an optional installer configuration if practical.
+
+If an installer is implemented, it should:
+
+* install the `.exe`
+* create Start Menu shortcut
+* optionally create Desktop shortcut
+* provide uninstall support
+
+Do not make an installer mandatory for development.
+
+---
+
+# 33. Windows Console Behavior
+
+The final production executable should preferably launch as a Windows GUI application rather than opening an unnecessary console window.
+
+However, create a development/debug build that can run with console logging.
+
+For example:
+
+```text
+lan-camera-bridge-debug.exe
+```
+
+and:
+
+```text
+lan-camera-bridge.exe
+```
+
+The normal executable should not require a console.
+
+---
+
+# 34. Graceful Shutdown
+
+When the user closes the application:
+
+1. Stop WebRTC sessions.
+2. Close WebSocket connections.
+3. Stop HTTP server.
+4. Save configuration.
+5. Release resources.
+6. Exit cleanly.
+
+Handle:
+
+```text
+Ctrl+C
+```
+
+in debug/console mode.
+
+---
+
+# 35. Error Handling
+
+Never silently fail.
+
+Errors should be shown clearly.
+
+Examples:
+
+```text
+Unable to start server.
+
+Port 8765 is unavailable.
+Trying port 8766...
+```
+
+or:
+
+```text
+No suitable LAN network interface found.
+
+Connect the computer to Wi-Fi or Ethernet and try again.
+```
+
+or:
+
+```text
+Phone connected but WebRTC negotiation failed.
+
+Check that the phone and computer are on the same network.
+```
+
+---
+
+# 36. Browser Compatibility
+
+Primary target:
+
+```text
+Android Chrome
+```
+
+Also attempt compatibility with:
+
+```text
+Android Edge
+Android Firefox
+```
+
+where practical.
+
+Desktop browsers:
+
+```text
+Chrome
+Edge
+Firefox
+```
+
+should also be able to open the management page.
+
+---
+
+# 37. Important HTTPS Consideration
+
+Be aware that browser camera APIs traditionally have secure-context restrictions.
+
+The implementation must explicitly investigate and handle the fact that the phone is accessing:
+
+```text
+http://192.168.x.x
+```
+
+rather than HTTPS.
+
+Do NOT simply assume that `getUserMedia()` will work over arbitrary HTTP LAN addresses.
+
+Determine the correct approach for Android Chrome in the current implementation.
+
+If required, implement one of these approaches:
+
+1. Local HTTPS with a generated certificate.
+2. A secure-context-compatible development configuration.
+3. Another technically correct LAN-only approach.
+
+If using HTTPS, automatically generate/use a local certificate and clearly explain how the Android browser handles the certificate.
+
+Do not use a public cloud certificate service.
+
+The final implementation must actually work on a real Android Chrome browser, not merely compile.
+
+---
+
+# 38. Do Not Fake Functionality
+
+This is extremely important.
+
+Do NOT create a UI that merely pretends WebRTC works.
+
+Do NOT use fake video.
+
+Do NOT simulate a camera feed.
+
+Do NOT leave TODO placeholders for the core functionality.
+
+The following must actually work:
+
+```text
+Android Chrome
+        ↓
+getUserMedia()
+        ↓
+WebRTC
+        ↓
+Pion WebRTC
+        ↓
+Go application
+        ↓
+OBS Browser Source
+        ↓
+Live camera
+```
+
+---
+
+# 39. Testing
+
+Create tests for:
+
+### Network
+
+* IPv4 detection
+* Interface filtering
+* Port selection
+
+### Server
+
+* HTTP routes
+* WebSocket signaling
+* Session token validation
+
+### Configuration
+
+* Load configuration
+* Save configuration
+* Default configuration
+
+### WebRTC
+
+Test signaling and peer connection logic where practical.
+
+---
+
+# 40. Manual Acceptance Test
+
+The final project is NOT complete until the following workflow works:
+
+### Computer
+
+Windows 11 computer connected via Ethernet.
+
+Run:
+
+```text
+lan-camera-bridge.exe
+```
+
+Application displays:
+
+```text
+Phone URL:
+http://192.168.x.x:8765/?token=XXXX
+
+OBS URL:
+http://192.168.x.x:8765/obs
+```
+
+### Android
+
+Connect Android phone to the same Wi-Fi.
+
+Open the Phone URL in Chrome.
+
+Grant camera permission.
+
+Tap:
+
+```text
+Start Camera
+```
+
+Desktop application changes to:
+
+```text
+Phone Connected
+Streaming
+```
+
+### OBS
+
+Open OBS.
+
+Add:
+
+```text
+Browser Source
+```
+
+Use the displayed OBS URL.
+
+The live Android camera appears in OBS.
+
+Rotate the phone.
+
+Video remains usable.
+
+Stop camera.
+
+OBS stops receiving the stream.
+
+Start camera again.
+
+OBS receives it again.
+
+---
+
+# 41. README
+
+Create a comprehensive README containing:
+
+```text
+Project Overview
+Architecture
+Requirements
+Building
+Running
+Android Setup
+OBS Setup
+Windows Firewall
+Troubleshooting
+Security
+Performance
+Development
+Testing
+Packaging
+```
+
+Include an ASCII architecture diagram.
+
+Include actual example URLs.
+
+---
+
+# 42. Developer Documentation
+
+Explain important WebRTC concepts used by the application.
+
+Document:
+
+```text
+Signaling
+SDP
+ICE
+STUN
+RTP
+RTCP
+Pion
+Browser getUserMedia
+OBS Browser Source
+```
+
+Keep this concise but technically accurate.
+
+---
+
+# 43. Performance
+
+Optimize for:
+
+```text
+720p
+30 FPS
+low latency
+low CPU usage
+low memory usage
+```
+
+Avoid unnecessary frame conversions.
+
+Do not decode and re-encode video unless required.
+
+Prefer passing/handling the WebRTC media efficiently.
+
+The architecture should leave room for future:
+
+```text
+1080p
+60 FPS
+audio
+multiple phones
+RTMP
+RTSP
+SRT
+NDI
+virtual camera
+```
+
+but these are NOT required for the MVP.
+
+---
+
+# 44. Future Architecture
+
+Design interfaces so that later we can add:
+
+```text
+Multiple cameras
+Camera names
+Audio
+Recording
+Snapshots
+RTSP output
+RTMP output
+SRT output
+NDI output
+Virtual webcam
+OBS WebSocket integration
+Camera controls
+Digital zoom
+Exposure
+Focus
+Torch
+Bitrate controls
+```
+
+Do not implement these now unless needed for the MVP.
+
+---
+
+# 45. UI Design
+
+Make the desktop UI modern and clean.
+
+Main sections:
+
+```text
+┌─────────────────────────────────────────────┐
+│ LAN CAMERA BRIDGE                           │
+│ Android Camera → Wi-Fi → OBS               │
+├─────────────────────────────────────────────┤
+│                                             │
+│ STATUS                                      │
+│ ● Waiting for phone                         │
+│                                             │
+│ NETWORK                                     │
+│ Interface: Ethernet                         │
+│ IP: 192.168.1.25                            │
+│ Port: 8765                                  │
+│                                             │
+│ PHONE                                       │
+│ http://192.168.1.25:8765                    │
+│                                             │
+│ [ Copy URL ] [ QR Code ]                    │
+│                                             │
+│ OBS                                         │
+│ http://192.168.1.25:8765/obs                │
+│                                             │
+│ [ Copy OBS URL ]                            │
+│                                             │
+│ [ Help ] [ Settings ]                       │
+└─────────────────────────────────────────────┘
+```
+
+Make the UI easy enough for a non-technical user.
+
+---
+
+# 46. QR Code Screen
+
+Create a dedicated QR-code dialog.
+
+Display:
+
+```text
+SCAN WITH YOUR ANDROID PHONE
+
+Connect your phone to the same Wi-Fi network.
+
+Scan this QR code:
+
+[ LARGE QR CODE ]
+
+Or manually open:
+
+http://192.168.1.25:8765/?token=XXXX
+```
+
+---
+
+# 47. Deliverables
+
+At the end, provide:
+
+```text
+1. Complete source code
+2. go.mod
+3. go.sum
+4. Embedded web frontend
+5. Windows build script
+6. Debug build
+7. Release build
+8. README
+9. Tests
+10. Configuration example
+```
+
+Build:
+
+```text
+dist/lan-camera-bridge.exe
+```
+
+and verify that it runs on Windows 11.
+
+---
+
+# 48. Development Process
+
+Do NOT simply dump the entire implementation without validating it.
+
+Work in phases:
+
+### Phase 1
+
+Create the Go project and HTTP server.
+
+### Phase 2
+
+Implement network/interface detection.
+
+### Phase 3
+
+Implement browser camera page.
+
+### Phase 4
+
+Implement WebRTC signaling.
+
+### Phase 5
+
+Implement Pion WebRTC receiver.
+
+### Phase 6
+
+Implement local OBS output page.
+
+### Phase 7
+
+Implement desktop UI.
+
+### Phase 8
+
+Implement QR code.
+
+### Phase 9
+
+Implement configuration.
+
+### Phase 10
+
+Implement logging and diagnostics.
+
+### Phase 11
+
+Implement Windows build.
+
+### Phase 12
+
+Run tests and fix compilation/runtime issues.
+
+---
+
+# 49. Critical Requirement About WebRTC Architecture
+
+Before implementing the OBS output, carefully reason about how the received WebRTC media will be made available to the `/obs` browser page.
+
+Do not assume that a browser page can simply access a Pion `TrackRemote`.
+
+Design a correct media fan-out architecture.
+
+For example, consider:
+
+```text
+Android WebRTC
+       │
+       ▼
+Pion PeerConnection
+       │
+       ▼
+Remote RTP Track
+       │
+       ├──────────────► OBS WebRTC Peer
+       │
+       └──────────────► Statistics
+```
+
+A particularly good architecture would have the `/obs` page establish a second WebRTC connection to the Go server.
+
+The Go server would then forward the received RTP media to the OBS Browser Source's WebRTC connection.
+
+If this approach is used, implement the necessary signaling for:
+
+```text
+Android → Go
+Go → OBS Browser
+```
+
+Do not convert the stream to MJPEG merely to make OBS integration easier unless WebRTC fan-out proves impossible.
+
+The primary objective is to maintain low latency and reasonable CPU usage.
+
+---
+
+# 50. Final Quality Requirement
+
+Before declaring the project complete:
+
+Run:
+
+```text
+go test ./...
+go vet ./...
+go build ./...
+```
+
+Fix all errors.
+
+Then build the Windows executable.
+
+Perform a complete end-to-end test.
+
+Do not report success merely because the project compiles.
+
+The acceptance criterion is:
+
+```text
+Windows 11
+   +
+Ethernet
+   +
+LAN Camera Bridge.exe
+   +
+Android phone on Wi-Fi
+   +
+Chrome
+   +
+Phone camera
+   +
+WebRTC
+   +
+OBS
+   =
+LIVE WIRELESS PHONE CAMERA IN OBS
+```
+
+If there is a technical limitation preventing a particular approach from working, stop and explain the limitation clearly, then implement the most reliable technically correct alternative rather than creating a fake implementation.
+
+The final response should include:
+
+```text
+BUILD STATUS
+TEST STATUS
+EXE LOCATION
+PHONE URL
+OBS URL
+HOW TO RUN
+KNOWN LIMITATIONS
+```
+
+Do not leave the core camera-to-OBS pipeline as a TODO.

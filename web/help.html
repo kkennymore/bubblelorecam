@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help — LAN Camera Bridge</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="container help-content">
+	<h1 style="margin-bottom:8px;">LAN Camera Bridge — Help</h1>
+	<div class="subtitle">Android camera &rarr; Wi-Fi &rarr; OBS</div>
+
+	<h3>Step 1 — Connect both devices</h3>
+	<p>Connect the Android phone and this computer to the <b>same</b> Wi-Fi/LAN network.</p>
+	<p>Phone on Wi-Fi + computer on Ethernet is fine, as long as both are on the same LAN.</p>
+	<div class="warn-banner">
+		Your network topology works as long as every device is on the same subnet (e.g. 192.168.1.x).
+		A Wi-Fi extender connected to the router with the computer connected to the extender is supported,
+		provided the extender runs in <b>Repeater / Access-Point / Bridge mode</b> (not NAT/Router mode) and
+		<b>AP/client isolation</b> is disabled on both the router and the extender.
+	</div>
+
+	<h3>Step 2 — Open the phone URL</h3>
+	<p>Open the <b>Phone URL</b> shown on the main page in Android Chrome, or scan the QR code with the phone camera app.</p>
+
+	<h3>Step 3 — Allow camera permission</h3>
+	<p>Chrome will show a certificate warning once (the app uses a locally generated certificate). Tap
+	<code>Advanced</code> &rarr; <code>Proceed</code>.</p>
+	<p>Then tap <code>Allow</code> when Chrome asks for camera permission.</p>
+
+	<h3>Step 4 — Start camera</h3>
+	<p>Tap <code>Start Camera</code>. For best OBS results, rotate your phone horizontally (landscape).</p>
+
+	<h3>Step 5 — Configure OBS</h3>
+	<ol>
+		<li>Open OBS.</li>
+		<li>Sources &rarr; <code>+</code> &rarr; <code>Browser</code>.</li>
+		<li>Paste the <b>OBS URL</b> shown on the main page.</li>
+		<li>Set <b>Width: 1280</b>, <b>Height: 720</b>, click <code>OK</code>.</li>
+	</ol>
+	<p>The phone camera should appear in OBS.</p>
+
+	<h3>Windows Firewall</h3>
+	<p>If the phone cannot reach the computer, allow this application on <b>private</b> networks when Windows
+	Firewall asks, or add an inbound rule manually:</p>
+	<p><code>Windows Security &rarr; Windows Defender Firewall &rarr; Advanced settings &rarr; Inbound Rules &rarr;
+	New Rule &rarr; Port &rarr; TCP &rarr; (the port shown on the main page)</code>.</p>
+	<p>Prefer a <b>Private</b> network profile rather than Public.</p>
+
+	<h3>Troubleshooting</h3>
+	<ul>
+		<li><b>Phone cannot open URL:</b> both devices on same LAN &middot; Windows Firewall &middot; correct IP/port &middot;
+		VPN disabled &middot; guest Wi-Fi isolation / AP isolation disabled &middot; extender in bridge mode.</li>
+		<li><b>Camera permission denied:</b> Chrome &rarr; site settings &rarr; camera &rarr; reset, then reload the page.</li>
+		<li><b>OBS shows black screen:</b> phone connected &middot; camera started &middot; correct OBS URL &middot;
+		Browser Source dimensions 1280×720.</li>
+		<li><b>Connection works but video is slow:</b> use 5 GHz Wi-Fi &middot; move phone closer to the router &middot;
+		use 720p / 30 FPS &middot; avoid congested Wi-Fi.</li>
+		<li><b>Wrong IP address:</b> choose the correct network interface in <b>Settings</b>.</li>
+	</ul>
+
+	<h3>Security</h3>
+	<p>This is a LAN-only tool. The service listens on the local network and is protected by a randomly generated
+	session token that changes every time the application starts. Do not expose the port to the public Internet.</p>
+</div>
+</body>
+</html>
