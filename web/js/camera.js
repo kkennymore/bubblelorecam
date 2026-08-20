@@ -12,6 +12,9 @@ function deviceID() {
 			id = (window.crypto && crypto.randomUUID)
 				? crypto.randomUUID()
 				: 'dev-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+			// Persist the generated id so a page reload reuses the same device
+			// (and the same camera slot) instead of creating a brand-new one.
+			localStorage.setItem(DEVICE_KEY, id);
 		}
 		if (forcedDevice) localStorage.setItem(DEVICE_KEY, id);
 		return id;
@@ -37,6 +40,11 @@ let orientation = 'portrait';
 let statsTimer = null;
 let statsLastBytes = 0;
 let statsLastTs = 0;
+
+// Tracks whether the current signaling session has an offer in flight. It is
+// reset on every WS (re)connect so a fresh server session gets re-offered when
+// the camera is already running (e.g. after a tunnel/connection drop).
+let offerSentForSession = false;
 
 // Overlay timer ("Timer in OBS" setting). Persisted so it survives reloads.
 const TIMER_KEY = 'bubblelorecam_timer_obs';
@@ -105,8 +113,19 @@ function wsSend(msg) {
 }
 
 function connectWS() {
+	// Idempotent: never open a second socket while one is already up. Without
+	// this guard, startCamera() (or a fast page load + start) created a second
+	// WebSocket while the first was still CONNECTING, so the server allocated a
+	// fresh camera slot for each socket — the "multiple cams" symptom.
+	if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
 	ws = new WebSocket(wsURL());
-	ws.onopen = () => setStatus('Connected to server', 'ok');
+	offerSentForSession = false;
+	ws.onopen = () => {
+		setStatus('Connected to server', 'ok');
+		// If this is a fresh session while the camera is already running, push
+		// the offer again so the server's new slot gets the stream immediately.
+		reofferForSession();
+	};
 	ws.onmessage = async (ev) => {
 		const msg = JSON.parse(ev.data);
 		if (msg.type === 'ready') {
@@ -127,6 +146,30 @@ function connectWS() {
 		setTimeout(() => { if (started) connectWS(); }, 2000);
 	};
 	ws.onerror = () => { if (started) setStatus('Connection Error', 'err'); };
+}
+
+// reofferForSession re-sends the existing offer once per freshly opened session
+// so viewers reconnect after a signaling drop without a full camera restart. If
+// the peer is gone it falls back to a full restart.
+function reofferForSession() {
+	if (!started || offerSentForSession) return;
+	if (!pc || pc.connectionState === 'closed' || pc.connectionState === 'failed' ||
+		!pc.localDescription || !pc.localDescription.sdp) {
+		restartSession();
+		return;
+	}
+	offerSentForSession = true;
+	wsSend({ type: 'offer', sdp: pc.localDescription.sdp });
+}
+
+// restartSession tears down and re-starts the whole camera pipeline on a fresh
+// session (used when the old peer is dead and cannot be re-offered).
+async function restartSession() {
+	if (!started) return;
+	const gen = ++recoverGen;
+	setStatus('Reconnecting…', 'warn');
+	await stopCamera();
+	setTimeout(() => { if (gen !== recoverGen) return; startCamera(); }, 300);
 }
 
 async function acquireStream() {
@@ -541,7 +584,13 @@ async function startCamera() {
 
 	const offer = await pc.createOffer();
 	await pc.setLocalDescription(offer);
-	wsSend({ type: 'offer', sdp: pc.localDescription.sdp });
+	// Only mark the offer as sent if the socket is actually open; if it is
+	// still connecting, ws.onopen will push it once the session comes up.
+	offerSentForSession = false;
+	if (ws && ws.readyState === WebSocket.OPEN) {
+		wsSend({ type: 'offer', sdp: pc.localDescription.sdp });
+		offerSentForSession = true;
+	}
 
 	torchSupportCheck();
 	zoomSetup();

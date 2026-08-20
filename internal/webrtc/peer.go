@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
+	"github.com/pion/logging"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -124,6 +127,7 @@ type camera struct {
 	seq       int
 	stats     Stats
 	phoneSend func([]byte) error
+	closeWS   func()
 }
 
 // Bridge manages any number of phone (receiver) peers and relays each phone's
@@ -136,6 +140,20 @@ type Bridge struct {
 	indexObs  map[int][]obsWait
 	nextIndex int
 	onState   func()
+
+	// mediaEngine/registry/baseAPI are kept so the API can be rebuilt with an
+	// ICE-TCP mux for remote streaming (pion copies the SettingEngine value at
+	// API construction, so toggling needs a fresh API, not a mutation).
+	mediaEngine *webrtc.MediaEngine
+	registry    *interceptor.Registry
+	baseAPI     *webrtc.API
+
+	// tcpMux/tcpListener/remoteCand are set while remote streaming is active.
+	// remoteCand is the injected ICE candidate that points remote peers at the
+	// public TCP relay.
+	tcpMux      ice.TCPMux
+	tcpListener net.Listener
+	remoteCand  string
 }
 
 func NewBridge(logger *slog.Logger) (*Bridge, error) {
@@ -149,11 +167,69 @@ func NewBridge(logger *slog.Logger) (*Bridge, error) {
 	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(i))
 	return &Bridge{
-		logger:   logger,
-		api:      api,
-		cameras:  make(map[string]*camera),
-		indexObs: make(map[int][]obsWait),
+		logger:      logger,
+		mediaEngine: m,
+		registry:    i,
+		baseAPI:     api,
+		api:         api,
+		cameras:     make(map[string]*camera),
+		indexObs:    make(map[int][]obsWait),
 	}, nil
+}
+
+// EnableRemoteTCP switches the bridge to an API whose ICE agent accepts DTLS
+// over a TCP mux (listener) that chisel relays to the internet, and injects
+// the given remote candidate to peers so they can reach the relay. Must be
+// paired with a later DisableRemoteTCP when streaming stops.
+func (b *Bridge) EnableRemoteTCP(listener net.Listener, candidate string) error {
+	mux := webrtc.NewICETCPMux(logging.NewDefaultLoggerFactory().NewLogger("ice"), listener, 0)
+	se := &webrtc.SettingEngine{}
+	se.SetICETCPMux(mux)
+	newAPI := webrtc.NewAPI(
+		webrtc.WithMediaEngine(b.mediaEngine),
+		webrtc.WithInterceptorRegistry(b.registry),
+		webrtc.WithSettingEngine(*se),
+	)
+	b.mu.Lock()
+	b.tcpMux = mux
+	b.tcpListener = listener
+	b.remoteCand = candidate
+	b.api = newAPI
+	b.mu.Unlock()
+	b.logger.Info("remote TCP relay enabled", "candidate", candidate)
+	return nil
+}
+
+// DisableRemoteTCP restores the plain LAN-only API and closes the TCP relay.
+func (b *Bridge) DisableRemoteTCP() {
+	b.mu.Lock()
+	b.api = b.baseAPI
+	mux := b.tcpMux
+	ln := b.tcpListener
+	b.tcpMux = nil
+	b.tcpListener = nil
+	b.remoteCand = ""
+	b.mu.Unlock()
+	if mux != nil {
+		_ = mux.Close()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+	b.logger.Info("remote TCP relay disabled")
+}
+
+// maybeSendRemoteCandidate injects the public TCP candidate right after the
+// answer/offer so remote viewers and phones learn the relay path. On a plain
+// LAN it is a no-op.
+func (b *Bridge) maybeSendRemoteCandidate(send func([]byte) error) {
+	b.mu.Lock()
+	cand := b.remoteCand
+	b.mu.Unlock()
+	if cand == "" {
+		return
+	}
+	_ = b.sendTo(send, SignalMessage{Type: MsgICE, Candidate: &webrtc.ICECandidateInit{Candidate: cand}})
 }
 
 func (b *Bridge) SetOnPhoneStateChange(fn func()) { b.onState = fn }
@@ -197,6 +273,50 @@ func (b *Bridge) NewCamera(id string, index int) int {
 	c := &camera{id: id, index: index, obs: make(map[string]*obsLink)}
 	b.cameras[id] = c
 	return c.index
+}
+
+// ClaimIndex registers a camera session on the requested index, evicting any
+// other session that currently occupies it. A returning phone therefore always
+// reclaims its own camera slot (and its parked OBS clients reconnect to it)
+// instead of leaking a new index every time it reconnects. If index is not
+// positive the next free index is assigned. Returns the claimed index.
+func (b *Bridge) ClaimIndex(id string, index int) int {
+	b.mu.Lock()
+	var evicted []func()
+	if index > 0 {
+		for cid, c := range b.cameras {
+			if c.index == index && cid != id {
+				b.teardownCameraLocked(c)
+				delete(b.cameras, cid)
+				if c.closeWS != nil {
+					evicted = append(evicted, c.closeWS)
+				}
+				b.logger.Info("replaced stale camera session", "old", cid, "index", index, "new", id)
+			}
+		}
+	}
+	if index <= 0 || b.indexTaken(index) {
+		index = b.nextFreeIndex()
+	}
+	c := &camera{id: id, index: index, obs: make(map[string]*obsLink)}
+	b.cameras[id] = c
+	b.mu.Unlock()
+	// Close the evicted socket outside the lock so its handler's teardown can
+	// re-enter the bridge without deadlocking.
+	for _, fn := range evicted {
+		fn()
+	}
+	return c.index
+}
+
+// SetCameraCloseWS registers a callback that closes the camera's websocket
+// when its session is evicted by a newer connection claiming the same slot.
+func (b *Bridge) SetCameraCloseWS(id string, fn func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c, ok := b.cameras[id]; ok {
+		c.closeWS = fn
+	}
 }
 
 func (b *Bridge) indexTaken(index int) bool {
@@ -288,7 +408,7 @@ func (b *Bridge) SetupCameraPeer(id string, send func([]byte) error) (*webrtc.Pe
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		b.logger.Info("phone peer state changed", "camera", id, "state", s.String())
 		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
-			b.CameraDisconnected(id)
+			b.CameraPeerEnded(id)
 		}
 	})
 	return pc, nil
@@ -305,16 +425,12 @@ func (b *Bridge) CameraMessage(id string, msg SignalMessage, send func([]byte) e
 
 	switch msg.Type {
 	case MsgOffer:
-		var pc *webrtc.PeerConnection
-		b.mu.Lock()
-		pc = c.pc
-		b.mu.Unlock()
-		if pc == nil {
-			var err error
-			pc, err = b.SetupCameraPeer(id, send)
-			if err != nil {
-				return err
-			}
+		// Every offer (re)creates the server-side peer so a recovered phone (or
+		// a re-offer after stop / peer failure) gets a fresh ICE/DTLS session
+		// instead of a half-dead one.
+		pc, err := b.SetupCameraPeer(id, send)
+		if err != nil {
+			return err
 		}
 		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: msg.SDP}); err != nil {
 			return err
@@ -326,7 +442,11 @@ func (b *Bridge) CameraMessage(id string, msg SignalMessage, send func([]byte) e
 		if err := pc.SetLocalDescription(answer); err != nil {
 			return err
 		}
-		return b.sendTo(send, SignalMessage{Type: MsgAnswer, SDP: answer.SDP})
+		if err := b.sendTo(send, SignalMessage{Type: MsgAnswer, SDP: answer.SDP}); err != nil {
+			return err
+		}
+		b.maybeSendRemoteCandidate(send)
+		return nil
 	case MsgICE:
 		b.mu.Lock()
 		pc := c.pc
@@ -338,7 +458,7 @@ func (b *Bridge) CameraMessage(id string, msg SignalMessage, send func([]byte) e
 			return pc.AddICECandidate(*msg.Candidate)
 		}
 	case MsgStop:
-		b.CameraDisconnected(id)
+		b.CameraPeerEnded(id)
 	case MsgStats:
 		b.mu.Lock()
 		if msg.Width > 0 && msg.Height > 0 {
@@ -362,6 +482,23 @@ func (b *Bridge) CameraMessage(id string, msg SignalMessage, send func([]byte) e
 		b.mu.Unlock()
 	}
 	return nil
+}
+
+// CameraPeerEnded tears down a camera's phone peer (RTP track / ICE) but keeps
+// the session registered, so the phone can re-offer on its still-open
+// signaling socket (self-heal, stop + restart). The session is removed only
+// when the camera's WS handler exits (CameraDisconnected).
+func (b *Bridge) CameraPeerEnded(id string) {
+	b.mu.Lock()
+	c, ok := b.cameras[id]
+	if !ok {
+		b.mu.Unlock()
+		return
+	}
+	b.teardownCameraLocked(c)
+	b.mu.Unlock()
+	b.logger.Info("camera peer ended", "camera", id, "index", c.index)
+	b.notify()
 }
 
 // CameraDisconnected removes a camera session and parks its OBS clients so
@@ -468,7 +605,7 @@ func (b *Bridge) relayLoop(c *camera, track *webrtc.TrackRemote) {
 		}
 	}
 	b.logger.Info("phone track ended", "camera", c.id)
-	b.CameraDisconnected(c.id)
+	b.CameraPeerEnded(c.id)
 }
 
 // ObsConnect registers an OBS client for a camera index. If that camera is
@@ -611,7 +748,11 @@ func (b *Bridge) offerObsPeer(pc *webrtc.PeerConnection, send func([]byte) error
 		_ = pc.Close()
 		return err
 	}
-	return b.sendTo(send, SignalMessage{Type: MsgOffer, SDP: offer.SDP})
+	if err := b.sendTo(send, SignalMessage{Type: MsgOffer, SDP: offer.SDP}); err != nil {
+		return err
+	}
+	b.maybeSendRemoteCandidate(send)
+	return nil
 }
 
 // pushToObsPeers sends offers to OBS clients waiting on a camera index.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"testing"
+	"time"
 )
 
 type discardWriter struct{}
@@ -55,6 +56,59 @@ func TestNewCameraHonorsRequestedIndex(t *testing.T) {
 	}
 	if idx := b.NewCamera("cam2", 5); idx == 5 {
 		t.Fatalf("index 5 is taken, should have been reassigned")
+	}
+}
+
+func TestClaimIndexEvictsStaleSession(t *testing.T) {
+	b, _ := NewBridge(testLogger())
+	defer b.Shutdown()
+	if idx := b.NewCamera("cam1", 5); idx != 5 {
+		t.Fatalf("wanted index 5, got %d", idx)
+	}
+	// A reconnect from the same camera must reclaim its slot, not leak a new
+	// index (this was the "multiple cams" symptom).
+	if idx := b.ClaimIndex("cam2", 5); idx != 5 {
+		t.Fatalf("ClaimIndex should have evicted cam1 and claimed 5, got %d", idx)
+	}
+	if b.CameraExists("cam1") {
+		t.Error("stale session cam1 should have been evicted")
+	}
+	if idx := b.CameraIndex("cam2"); idx != 5 {
+		t.Errorf("cam2 index = %d, want 5", idx)
+	}
+}
+
+func TestClaimIndexEvictionClosesOldSocket(t *testing.T) {
+	b, _ := NewBridge(testLogger())
+	defer b.Shutdown()
+	closed := make(chan struct{}, 1)
+	b.NewCamera("cam1", 5)
+	b.SetCameraCloseWS("cam1", func() { closed <- struct{}{} })
+	b.ClaimIndex("cam2", 5)
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("evicted camera's closeWS was not called")
+	}
+}
+
+func TestCameraPeerEndedKeepsSession(t *testing.T) {
+	b, _ := NewBridge(testLogger())
+	defer b.Shutdown()
+	idx := b.NewCamera("cam1", 0)
+	b.CameraPeerEnded("cam1")
+	// The session must survive a peer teardown so the phone can re-offer on its
+	// still-open signaling socket (self-heal / stop + restart).
+	if !b.CameraExists("cam1") {
+		t.Fatal("session should remain after CameraPeerEnded")
+	}
+	if b.CameraIndex("cam1") != idx {
+		t.Errorf("cam1 index changed from %d to %d after peer ended", idx, b.CameraIndex("cam1"))
+	}
+	// Full teardown still removes the session.
+	b.CameraDisconnected("cam1")
+	if b.CameraExists("cam1") {
+		t.Error("session should be gone after CameraDisconnected")
 	}
 }
 

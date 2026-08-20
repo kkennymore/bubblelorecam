@@ -28,29 +28,32 @@ func (s *Server) handleCameraWS(w http.ResponseWriter, r *http.Request) {
 	var index int
 	if idx, ok := s.tokenIndex(r.URL.Query().Get("token")); ok {
 		// Connected with a camera-specific token: this phone IS that camera.
-		index = s.bridge.NewCamera(id, idx)
+		index = s.bridge.ClaimIndex(id, idx)
 		if device != "" {
 			s.devices.touch(device, index, "")
 		}
 	} else if s.urlStatic() {
 		// A known device reuses its camera index so its OBS URL stays stable
-		// until the device is forgotten.
+		// until the device is forgotten. A reconnect evicts any stale session
+		// still holding the slot (e.g. a previous duplicate socket), so the
+		// phone always lands on the same camera instead of leaking a new one.
 		index = s.devices.indexFor(device)
 		if index == 0 {
 			index = s.devices.allocateIndex()
 		}
-		index = s.bridge.NewCamera(id, index)
+		index = s.bridge.ClaimIndex(id, index)
 		if device != "" {
 			s.devices.touch(device, index, "")
 		}
 	} else {
 		// Dynamic mode: every connection gets a fresh camera index.
-		index = s.bridge.NewCamera(id, 0)
+		index = s.bridge.ClaimIndex(id, 0)
 		if device != "" {
 			s.devices.markSeen(device)
 		}
 	}
 	_ = s.cameraToken(index)
+	s.bridge.SetCameraCloseWS(id, func() { _ = conn.Close() })
 	s.logger.Info("camera connected", "id", id, "index", index, "device", device)
 
 	send := func(data []byte) error {

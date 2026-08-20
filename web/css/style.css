@@ -212,6 +212,26 @@ select:focus, input:focus { outline: none; border-color: var(--amber); }
 .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; letter-spacing: .06em; text-transform: uppercase; }
 .field select, .field input { width: 100%; }
 
+.engine-toggle { display: flex; gap: 8px; }
+.engine-btn {
+	flex: 1;
+	padding: 9px 0;
+	border-radius: 9px;
+	border: 1px solid var(--edge);
+	background: linear-gradient(180deg, #333842, #22262d 60%, #16191e);
+	color: var(--muted);
+	cursor: pointer;
+	font-weight: 700;
+	letter-spacing: .06em;
+}
+.engine-btn:hover { color: #fff; }
+.engine-btn.active {
+	background: linear-gradient(180deg, #2c5f3a, #1c3a24 60%, #122417);
+	color: #b6ffce;
+	border-color: #2f7a45;
+	box-shadow: 0 0 10px rgba(80,220,130,.25), inset 0 1px 1px rgba(255,255,255,.12);
+}
+
 .stats-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
 .stats-table td { padding: 6px 4px; border-bottom: 1px solid rgba(0,0,0,.5); font-size: 13px; }
 .stats-table td:first-child { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }

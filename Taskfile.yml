@@ -85,3 +85,77 @@ tasks:
       - build:windows:debug
       - build:linux
       - build:linux:arm64
+
+  build:chisel-server:
+    desc: Build the chisel-server companion binary (run this on a public VPS)
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/chisel-server-linux-amd64 ./cmd/chisel-server
+
+  build:chisel-server:arm64:
+    desc: Build the chisel-server companion binary for Linux arm64
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: arm64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/chisel-server-linux-arm64 ./cmd/chisel-server
+
+  build:chisel-server:windows:
+    desc: Build the chisel-server companion binary for Windows
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: windows
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/chisel-server-windows-amd64.exe ./cmd/chisel-server
+
+  build:chisel-server:all:
+    desc: Build every chisel-server target
+    deps:
+      - build:chisel-server
+      - build:chisel-server:arm64
+      - build:chisel-server:windows
+
+  build:frps:
+    desc: Build the frps companion binary (run this on a public VPS)
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/frps-linux-amd64 ./cmd/frps
+
+  build:frps:arm64:
+    desc: Build the frps companion binary for Linux arm64
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: linux
+      GOARCH: arm64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/frps-linux-arm64 ./cmd/frps
+
+  build:frps:windows:
+    desc: Build the frps companion binary for Windows
+    deps: [mkdir-dist]
+    env:
+      CGO_ENABLED: "0"
+      GOOS: windows
+      GOARCH: amd64
+    cmds:
+      - go build -trimpath -ldflags="{{.LDFLAGS}}" -o dist/frps-windows-amd64.exe ./cmd/frps
+
+  build:frps:all:
+    desc: Build every frps target
+    deps:
+      - build:frps
+      - build:frps:arm64
+      - build:frps:windows

@@ -29,6 +29,7 @@
 		<div class="row">
 			<select id="ifaceSelect" title="Network interface"></select>
 		</div>
+		<div class="hint">Select the interface your phone's Wi-Fi uses. The phone URL below updates immediately.</div>
 		<div class="grid2">
 			<div class="item"><div class="k">IP Address</div><div class="v" id="ip"></div></div>
 			<div class="item"><div class="k">Port</div><div class="v" id="port"></div></div>
@@ -38,10 +39,20 @@
 	<div class="panel">
 		<h2>Phone</h2>
 		<div class="urlbox" id="phoneURL"></div>
+		<div class="hint" id="lanHint"></div>
 		<div class="row">
 			<button id="copyPhone">Copy Phone URL</button>
 			<button id="openPhone" class="ghost">Open Phone Page</button>
 			<button id="qrBtn" class="ghost">Show QR Code</button>
+		</div>
+	</div>
+
+	<div class="panel" id="remotePanel" style="display:none;">
+		<h2><span class="status-dot ok" id="remoteDot"></span> Remote Streaming</h2>
+		<div class="hint" id="relayStatus"></div>
+		<div class="urlbox" id="remoteURL"></div>
+		<div class="row">
+			<button id="copyRemote">Copy Remote URL</button>
 		</div>
 	</div>
 
@@ -102,6 +113,44 @@
 			<label>Static camera links</label>
 			<input type="checkbox" id="setStatic">
 			<div class="hint">On: each device keeps its unique OBS link forever (reconnects reuse it, until you Forget the device). Off: a new link is generated on every reconnect.</div>
+		</div>
+		<div class="field">
+			<label>Stream remotely</label>
+			<input type="checkbox" id="setRemote">
+			<div class="hint">Starts this app's bundled relay (Chisel or frp — both compiled in) automatically and exposes the server through it, so phones and viewers can stream from anywhere. Open tunnel exposes it through the free srv.us service instead — the public URL is auto-generated and reachable anywhere. Port-forwarding to this PC is only needed if you stream from the internet; the LAN address works immediately.</div>
+		</div>
+		<div id="remoteFields" style="display:none;">
+			<div class="hint" id="relayProgress"></div>
+			<div class="field">
+				<label>Relay engine</label>
+				<div class="engine-toggle">
+					<button type="button" id="engChisel" class="engine-btn active" data-engine="chisel">Chisel</button>
+					<button type="button" id="engFrp" class="engine-btn" data-engine="frp">frp</button>
+					<button type="button" id="engOpenTunnel" class="engine-btn" data-engine="opentunnel">Open tunnel</button>
+				</div>
+				<div class="hint">Chisel/frp start this app's bundled relay (reachable once the router forwards the ports). Open tunnel uses the free, fully open-source srv.us service to create a public <b>https://&hellip;.srv.us</b> domain that is reachable anywhere — no account, token or port-forwarding needed.</div>
+			</div>
+			<div class="field">
+				<label>Relay server address</label>
+				<input type="text" id="setRelayServer" placeholder="auto-filled">
+				<div class="hint">Auto-filled with the bundled relay that runs inside this app. Only change it to use your own relay on a public machine.</div>
+			</div>
+			<div class="field">
+				<label>Shared password</label>
+				<input type="text" id="setRelayAuth" placeholder="auto-filled">
+				<div class="hint">Auto-generated once and kept forever. Used by the bundled relay.</div>
+			</div>
+			<div class="field">
+				<label>Public host for links (optional)</label>
+				<input type="text" id="setRelayHost" placeholder="auto-filled with your public IP">
+				<div class="hint">Shown in the public URL and camera links. Auto-filled with this machine's public IP (detected automatically) so the remote URL is distinct from the LAN one; override it with your hostname/static IP if you have one. Not used by the Open tunnel engine.</div>
+			</div>
+			<div class="field">
+				<label>Your public URL (auto-generated — never changes)</label>
+				<div class="urlbox" id="remotePreview">&hellip;</div>
+				<div class="hint" id="remotePortsInfo"></div>
+				<div class="hint">Chisel/frp: generated once from your device identity; the ports stay the same forever, so every camera link remains valid across restarts. Open tunnel: derived from an auto-generated key, so the <b>https://&hellip;.srv.us</b> URL never changes across restarts and works everywhere.</div>
+			</div>
 		</div>
 		<div class="row">
 			<button id="saveSettings">Save</button>

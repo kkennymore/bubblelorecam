@@ -11,6 +11,7 @@ import (
 
 	"github.com/lan-camera-bridge/internal/config"
 	"github.com/lan-camera-bridge/internal/network"
+	"github.com/lan-camera-bridge/internal/remote"
 	"github.com/lan-camera-bridge/internal/webrtc"
 	webassets "github.com/lan-camera-bridge/web"
 )
@@ -24,15 +25,26 @@ type CameraView struct {
 }
 
 type Status struct {
-	Running   bool         `json:"running"`
-	Interface string       `json:"interface"`
-	IP        string       `json:"ip"`
-	Port      int          `json:"port"`
-	LocalPort int          `json:"local_port"`
-	PhoneURL  string       `json:"phone_url"`
-	ObsURL    string       `json:"obs_url"`
-	Token     string       `json:"token"`
-	Cameras   []CameraView `json:"cameras"`
+	Running     bool         `json:"running"`
+	Remote      bool         `json:"remote"`
+	RemoteURL   string       `json:"remote_url"`
+	RemoteHost  string       `json:"remote_host"`
+	RelayEngine string       `json:"relay_engine"`
+	RelayState  string       `json:"relay_state"`
+	RelayAddr   string       `json:"relay_addr"`
+	RelayErr    string       `json:"relay_error,omitempty"`
+	TunnelState string       `json:"tunnel_state"`
+	TunnelURL   string       `json:"tunnel_url"`
+	TunnelErr   string       `json:"tunnel_error,omitempty"`
+	Interface   string       `json:"interface"`
+	IP          string       `json:"ip"`
+	LanIPs      []string     `json:"lan_ips"`
+	Port        int          `json:"port"`
+	LocalPort   int          `json:"local_port"`
+	PhoneURL    string       `json:"phone_url"`
+	ObsURL      string       `json:"obs_url"`
+	Token       string       `json:"token"`
+	Cameras     []CameraView `json:"cameras"`
 }
 
 func (s *Server) checkToken(r *http.Request) bool {
@@ -80,16 +92,54 @@ func (s *Server) status() Status {
 		})
 	}
 	return Status{
-		Running:   true,
-		Interface: s.iface.Name,
-		IP:        s.lanIP.String(),
-		Port:      s.lanPort,
-		LocalPort: s.localPort,
-		PhoneURL:  s.PhoneURL(),
-		ObsURL:    s.ObsURL(1),
-		Token:     s.token,
-		Cameras:   views,
+		Running:     s.running,
+		Remote:      s.remoteOn,
+		RemoteURL:   s.remoteBase(),
+		RemoteHost:  s.remoteHostName(),
+		RelayEngine: s.cfg.RemoteEngine,
+		RelayState:  s.relayMgr.State(),
+		RelayAddr:   s.relayMgr.Addr(),
+		RelayErr:    s.relayMgr.Err(),
+		TunnelState: s.tunnelStateView(),
+		TunnelURL:   s.tunnelURLView(),
+		TunnelErr:   s.tunnelErrView(),
+		Interface:   s.iface.Name,
+		IP:          s.lanIP.String(),
+		LanIPs:      s.lanIPs(),
+		Port:        s.lanPort,
+		LocalPort:   s.localPort,
+		PhoneURL:    s.PhoneURL(),
+		ObsURL:      s.ObsURL(1),
+		Token:       s.token,
+		Cameras:     views,
 	}
+}
+
+// remoteHostName returns the host currently used in the remote URL.
+func (s *Server) remoteHostName() string {
+	s.remoteMu.RLock()
+	defer s.remoteMu.RUnlock()
+	return s.remoteHost
+}
+
+// tunnelStateView returns the open-tunnel engine state, falling back to
+// "stopped".
+func (s *Server) tunnelStateView() string {
+	s.remoteMu.RLock()
+	defer s.remoteMu.RUnlock()
+	return s.tunnelState
+}
+
+func (s *Server) tunnelURLView() string {
+	s.remoteMu.RLock()
+	defer s.remoteMu.RUnlock()
+	return s.tunnelURL
+}
+
+func (s *Server) tunnelErrView() string {
+	s.remoteMu.RLock()
+	defer s.remoteMu.RUnlock()
+	return s.tunnelErr
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
@@ -140,6 +190,7 @@ func (s *Server) registerLocalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/devices", s.handleDevices)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/stop", s.handleStop)
+	mux.HandleFunc("/api/start", s.handleStart)
 	mux.HandleFunc("/api/open", s.handleOpen)
 	mux.HandleFunc("/qr", s.handleQR)
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServerFS(webassets.FS)))
@@ -248,7 +299,15 @@ func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, s.cfg)
+		cfgView := struct {
+			config.Config
+			RemoteHTTPPort  int `json:"remote_http_port"`
+			RemoteMediaPort int `json:"remote_media_port"`
+		}{Config: *s.cfg}
+		if s.cfg.RemoteID != "" {
+			cfgView.RemoteHTTPPort, cfgView.RemoteMediaPort = remote.Ports(s.cfg.RemoteID)
+		}
+		writeJSON(w, cfgView)
 	case http.MethodPost:
 		var body config.Config
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -267,15 +326,62 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if body.URLMode != "dynamic" {
 			body.URLMode = "static"
 		}
+		if body.RemoteEngine != "frp" && body.RemoteEngine != "opentunnel" {
+			body.RemoteEngine = "chisel"
+		}
+		// Auto-generated fields are kept across config saves (the UI does not
+		// send them back): the tunnel identity, the shared secret, the chosen
+		// relay port and the open-tunnel client key must stay stable.
+		if body.RemoteID == "" {
+			body.RemoteID = s.cfg.RemoteID
+		}
+		if body.RemoteAuth == "" {
+			body.RemoteAuth = s.cfg.RemoteAuth
+		}
+		if body.RemoteRelayPort <= 0 {
+			body.RemoteRelayPort = s.cfg.RemoteRelayPort
+		}
+		if body.RemoteTunnelKey == "" {
+			body.RemoteTunnelKey = s.cfg.RemoteTunnelKey
+		}
+		if body.RemoteTunnelHost == "" {
+			body.RemoteTunnelHost = s.cfg.RemoteTunnelHost
+		}
+		changed := remoteConfigChanged(s.cfg, &body)
+		ifaceChanged := body.PreferredIface != "" && body.PreferredIface != s.cfg.PreferredIface
 		s.cfg = &body
 		if err := s.cfg.Save(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if ifaceChanged {
+			// Re-detect the LAN IP + regenerate the cert for the chosen
+			// interface so the phone URL is immediately reachable.
+			s.reloadInterface()
+		}
+		if changed {
+			// Apply remote changes live (start/stop bundled relay, switch
+			// engine) without blocking this request.
+			go s.applyRemoteConfig()
+		}
 		writeJSON(w, map[string]any{"ok": true})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// remoteConfigChanged reports whether the remote-streaming settings that take
+// effect live (enable/disable, engine, relay address/host/secret/port)
+// changed between two configs.
+func remoteConfigChanged(a, b *config.Config) bool {
+	return a.RemoteEnabled != b.RemoteEnabled ||
+		a.RemoteEngine != b.RemoteEngine ||
+		a.RemoteServer != b.RemoteServer ||
+		a.RemoteHost != b.RemoteHost ||
+		a.RemoteAuth != b.RemoteAuth ||
+		a.RemoteRelayPort != b.RemoteRelayPort ||
+		a.RemoteTunnelKey != b.RemoteTunnelKey ||
+		a.RemoteTunnelHost != b.RemoteTunnelHost
 }
 
 func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +390,16 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
-	go s.requestShutdown()
+	go s.Stop()
+}
+
+func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+	go s.Start()
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

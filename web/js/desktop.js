@@ -150,15 +150,96 @@ async function loadStatus() {
 	$('port').textContent = status.port;
 	$('phoneURL').textContent = status.phone_url;
 
+	// Show every reachable LAN address so the user can tell which IP their
+	// phone should use (a phone on Wi-Fi needs the Wi-Fi interface's address).
+	const others = (status.lan_ips || []).filter(ip => ip && ip !== status.ip);
+	const hint = $('lanHint');
+	if (hint) {
+		hint.textContent = others.length
+			? 'Also reachable at: ' + others.join(' · ') + ' — use the one on your phone\u2019s network.'
+			: 'Phone on the same Wi-Fi can use: ' + status.ip;
+	}
+
 	const cams = status.cameras || [];
 	const dot = $('dot');
-	if (cams.some(c => c.connected)) {
-		dot.className = 'status-dot ok';
-		const n = cams.filter(c => c.connected).length;
-		$('statusText').textContent = n + ' camera' + (n > 1 ? 's' : '') + ' streaming';
-	} else {
+	const stopBtn = $('stopBtn');
+	if (!status.running) {
+		stopBtn.textContent = 'Start Server';
+		stopBtn.classList.add('ghost');
 		dot.className = 'status-dot warn';
-		$('statusText').textContent = 'Waiting for phones…';
+		$('statusText').textContent = 'Server stopped';
+	} else {
+		stopBtn.textContent = 'Stop Server';
+		stopBtn.classList.remove('ghost');
+		if (cams.some(c => c.connected)) {
+			dot.className = 'status-dot ok';
+			const n = cams.filter(c => c.connected).length;
+			$('statusText').textContent = n + ' camera' + (n > 1 ? 's' : '') + ' streaming';
+		} else {
+			dot.className = 'status-dot warn';
+			$('statusText').textContent = 'Waiting for phones…';
+		}
+	}
+
+	// Remote streaming status + relay progress.
+	const rp = $('remotePanel');
+	const remoteDot = $('remoteDot');
+	const engine = status.relay_engine || 'chisel';
+	const rs = engine === 'opentunnel' ? (status.tunnel_state || 'stopped') : status.relay_state;
+	if (status.remote && status.remote_url) {
+		rp.style.display = '';
+		remoteDot.className = 'status-dot ok';
+		$('remoteURL').textContent = status.remote_url;
+		$('relayStatus').textContent = engine === 'opentunnel'
+			? 'Open tunnel live — reachable from anywhere · engine opentunnel'
+			: 'Relay ' + (rs === 'ready' ? 'ready' : rs) + ' · engine ' + engine;
+	} else if (rs && rs !== 'stopped') {
+		rp.style.display = '';
+		remoteDot.className = 'status-dot warn';
+		if (rs === 'starting') {
+			$('relayStatus').textContent = engine === 'opentunnel'
+				? 'Connecting to the open tunnel and assigning your public URL…'
+				: 'Starting ' + engine + ' relay…';
+		} else if (rs === 'error') {
+			$('relayStatus').textContent = engine === 'opentunnel'
+				? 'Open tunnel error: ' + (status.tunnel_error || 'unknown')
+				: 'Relay error: ' + (status.relay_error || 'unknown');
+		}
+		$('remoteURL').textContent = '';
+	} else {
+		rp.style.display = 'none';
+	}
+
+	// Auto-fill the settings relay fields once the bundled relay is ready.
+	if (rs === 'ready' && engine !== 'opentunnel' && status.relay_addr && currentCfg) {
+		if (currentCfg.remote_auth && !$('setRelayAuth').value) {
+			$('setRelayAuth').value = currentCfg.remote_auth;
+		}
+		if (!$('setRelayServer').value) {
+			$('setRelayServer').value = status.relay_addr;
+		}
+		if (!$('setRelayHost').value) {
+			$('setRelayHost').value = status.remote_host || status.ip;
+		}
+		updateRemotePreview();
+	}
+	const prog = $('relayProgress');
+	if (prog) {
+		if (rs === 'starting') {
+			prog.textContent = engine === 'opentunnel'
+				? '⏳ Connecting to the open tunnel and assigning your public URL…'
+				: '⏳ Starting ' + engine + ' relay…';
+		} else if (rs === 'ready') {
+			prog.textContent = engine === 'opentunnel'
+				? '✅ Open tunnel live — the generated URL is reachable anywhere.'
+				: '✅ ' + engine + ' relay ready — address, password and ports are auto-filled.';
+		} else if (rs === 'error') {
+			prog.textContent = engine === 'opentunnel'
+				? '⚠️ Open tunnel error: ' + (status.tunnel_error || 'unknown')
+				: '⚠️ Relay error: ' + (status.relay_error || 'unknown') + ' — make sure the relay port is free.';
+		} else {
+			prog.textContent = '';
+		}
 	}
 
 	$('cameraList').innerHTML = cams.map(cameraCard).join('') ||
@@ -182,19 +263,99 @@ async function loadInterfaces() {
 	} catch (e) {}
 }
 
+// saveInterfaceChange persists the chosen network interface (with the rest of
+// the current config) so the phone URL switches to it immediately.
+function saveInterfaceChange(name) {
+	if (!currentCfg || !name) return;
+	fetchJSON('/api/config', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(Object.assign({}, currentCfg, { preferred_interface: name })),
+	}).then(() => {
+		setTimeout(loadStatus, 300);
+		setTimeout(loadConfig, 600);
+	});
+}
+
+$('ifaceSelect').addEventListener('change', (e) => saveInterfaceChange(e.target.value));
+
+let currentCfg = null;
+
+function toggleRemoteFields() {
+	const on = $('setRemote').checked;
+	$('remoteFields').style.display = on ? '' : 'none';
+	if (on) updateRemotePreview();
+}
+
+function currentEngine() {
+	if ($('engOpenTunnel').classList.contains('active')) return 'opentunnel';
+	if ($('engFrp').classList.contains('active')) return 'frp';
+	return 'chisel';
+}
+
+function setEngine(engine) {
+	$('engChisel').classList.toggle('active', engine === 'chisel');
+	$('engFrp').classList.toggle('active', engine === 'frp');
+	$('engOpenTunnel').classList.toggle('active', engine === 'opentunnel');
+	const isTunnel = engine === 'opentunnel';
+	// The bundled-relay fields (server, password, host) are chisel/frp only.
+	for (const id of ['setRelayServer', 'setRelayAuth', 'setRelayHost']) {
+		$(id).closest('.field').style.display = isTunnel ? 'none' : '';
+	}
+	setRemotePorts(currentCfg);
+	updateRemotePreview();
+}
+
+function updateRemotePreview() {
+	if (currentEngine() === 'opentunnel') {
+		const url = status && status.tunnel_url ? status.tunnel_url : (status && status.remote_url ? status.remote_url : '');
+		$('remotePreview').textContent = url || '…assigned by the open tunnel when streaming starts';
+		return;
+	}
+	const server = $('setRelayServer').value.trim();
+	const host = $('setRelayHost').value.trim() || server.split(':')[0];
+	const httpPort = currentCfg && currentCfg.remote_http_port;
+	if (host && httpPort) {
+		$('remotePreview').textContent = 'https://' + host + ':' + httpPort;
+	} else {
+		$('remotePreview').innerHTML = '&hellip;';
+	}
+}
+
+function setRemotePorts(cfg) {
+	const el = $('remotePortsInfo');
+	if (!el) return;
+	if (cfg && currentEngine() !== 'opentunnel' && cfg.remote_http_port && cfg.remote_media_port) {
+		el.textContent = 'Ports: ' + cfg.remote_http_port + ' (pages/signaling) · ' + cfg.remote_media_port + ' (video)';
+	} else {
+		el.textContent = '';
+	}
+}
+
 async function loadConfig() {
 	try {
 		const cfg = await fetchJSON('/api/config');
+		currentCfg = cfg;
 		$('setPort').value = cfg.preferred_port;
 		$('setRes').value = cfg.default_resolution;
 		$('setFps').value = cfg.default_fps;
 		$('setDomain').value = cfg.domain || '';
 		$('setStatic').checked = cfg.url_mode !== 'dynamic';
+		$('setRemote').checked = !!cfg.remote_enabled;
+		$('setRelayServer').value = cfg.remote_server || '';
+		$('setRelayAuth').value = cfg.remote_auth || '';
+		$('setRelayHost').value = cfg.remote_host || '';
+		setEngine(cfg.remote_engine || 'chisel');
+		setRemotePorts(cfg);
+		toggleRemoteFields();
 	} catch (e) {}
 }
 
 const HELP_HTML = `
-<h2>Help</h2>
+<h2 style="display:flex;justify-content:space-between;align-items:center;">
+	<span>Help</span>
+	<button class="ghost" style="line-height:1;padding:4px 10px;" onclick="closeModal('helpModal')" title="Close">&#10005;</button>
+</h2>
 <h3>Step 1 — Connect both devices</h3>
 <p>Connect each Android phone and this computer to the <b>same</b> Wi-Fi/LAN network.</p>
 <p>Phone on Wi-Fi + computer on Ethernet is fine, as long as both are on the same LAN.</p>
@@ -279,6 +440,12 @@ $('saveSettings').addEventListener('click', async () => {
 		default_fps: parseInt($('setFps').value, 10) || 30,
 		domain: $('setDomain').value.trim(),
 		url_mode: $('setStatic').checked ? 'static' : 'dynamic',
+		remote_enabled: $('setRemote').checked,
+		remote_engine: currentEngine(),
+		remote_server: $('setRelayServer').value.trim(),
+		remote_auth: $('setRelayAuth').value.trim(),
+		remote_host: $('setRelayHost').value.trim(),
+		remote_relay_port: currentCfg ? currentCfg.remote_relay_port : 0,
 	};
 	await fetchJSON('/api/config', {
 		method: 'POST',
@@ -288,8 +455,19 @@ $('saveSettings').addEventListener('click', async () => {
 	closeModal('settingsModal');
 });
 
+$('setRemote').addEventListener('change', toggleRemoteFields);
+$('setRelayServer').addEventListener('input', updateRemotePreview);
+$('setRelayHost').addEventListener('input', updateRemotePreview);
+$('engChisel').addEventListener('click', () => setEngine('chisel'));
+$('engFrp').addEventListener('click', () => setEngine('frp'));
+$('engOpenTunnel').addEventListener('click', () => setEngine('opentunnel'));
+
+$('copyRemote').addEventListener('click', () => copyText($('remoteURL').textContent));
+
 $('stopBtn').addEventListener('click', async () => {
-	await fetchJSON('/api/stop', { method: 'POST' });
+	const running = status && status.running;
+	await fetchJSON(running ? '/api/stop' : '/api/start', { method: 'POST' });
+	setTimeout(loadStatus, 300);
 });
 
 setInterval(loadStatus, 1000);
